@@ -1,7 +1,7 @@
 import duckdb
 
 
-def main(db_path: str = "nyc_pulse.duckdb") -> None:
+def main(db_path: str = "nyc_pulse.duckdb", min_interval_minutes: int = 15) -> None:
     con = duckdb.connect(db_path)
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")
     con.execute("""
@@ -18,6 +18,20 @@ def main(db_path: str = "nyc_pulse.duckdb") -> None:
             chill_score DOUBLE
         )
     """)
+
+    recent = con.execute("""
+        SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MAX(captured_at))) / 60.0
+        FROM gold.vibe_history
+    """).fetchone()[0]
+
+    if recent is not None and recent < min_interval_minutes:
+        total = con.execute("SELECT COUNT(*) FROM gold.vibe_history").fetchone()[0]
+        print(
+            f"Skipped snapshot: last capture was {recent:.1f}m ago (< {min_interval_minutes}m cooldown; total rows: {total})."
+        )
+        con.close()
+        return
+
     con.execute("""
         INSERT INTO gold.vibe_history (
             captured_at,
@@ -44,8 +58,8 @@ def main(db_path: str = "nyc_pulse.duckdb") -> None:
             chill_score
         FROM gold.tonight_vibe
     """)
-    count = con.execute("SELECT COUNT(*) FROM gold.vibe_history").fetchone()[0]
-    print(f"Logged snapshot to gold.vibe_history (total history rows: {count}).")
+    total = con.execute("SELECT COUNT(*) FROM gold.vibe_history").fetchone()[0]
+    print(f"Logged snapshot to gold.vibe_history (total history rows: {total}).")
     con.close()
 
 
