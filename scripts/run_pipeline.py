@@ -9,6 +9,7 @@ STEPS = [
     ("Ingest Weather", [sys.executable, "scripts/ingest_weather.py"]),
     ("Build Gold Vibe", [sys.executable, "scripts/build_gold.py"]),
     ("Log Vibe Snapshot", [sys.executable, "scripts/log_vibe_snapshot.py"]),
+    ("Check Vibe Drift", [sys.executable, "scripts/check_drift.py"]),
     ("Run Pytest Suite", [sys.executable, "-m", "pytest"]),
 ]
 
