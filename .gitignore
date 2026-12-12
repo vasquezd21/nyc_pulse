@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 nyc_pulse.duckdb
 nyc_pulse.duckdb.wal
+logs/
