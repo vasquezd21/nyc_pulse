@@ -1,0 +1,27 @@
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+STEPS = [
+    ("Ingest 311", [sys.executable, "scripts/ingest_311.py"]),
+    ("Ingest Crashes", [sys.executable, "scripts/ingest_crashes.py"]),
+    ("Ingest Weather", [sys.executable, "scripts/ingest_weather.py"]),
+    ("Build Gold Vibe", [sys.executable, "scripts/build_gold.py"]),
+    ("Run Pytest Suite", [sys.executable, "-m", "pytest"]),
+]
+
+
+def main() -> int:
+    for label, cmd in STEPS:
+        print(f"\n=== {label} ===")
+        res = subprocess.run(cmd, cwd=ROOT, check=False)
+        if res.returncode != 0:
+            print(f"FAILED step '{label}' with exit code {res.returncode}", file=sys.stderr)
+            return res.returncode
+    print("\nPipeline and test suite succeeded.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
