@@ -28,9 +28,27 @@ def main() -> None:
             f"and longitude between {ASTORIA_BOX[2]} and {ASTORIA_BOX[3]}"
         ),
     }
-    resp = requests.get(NYC_311_URL, params=params, timeout=20)
-    resp.raise_for_status()
-    rows = resp.json()
+    try:
+        resp = requests.get(NYC_311_URL, params=params, timeout=20)
+        resp.raise_for_status()
+        rows = resp.json()
+    except requests.RequestException as exc:
+        con_check = duckdb.connect("nyc_pulse.duckdb", read_only=True)
+        try:
+            has_silver = con_check.execute(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'silver' AND table_name = 'nyc_311_zoned'"
+            ).fetchone()[0] > 0
+            cached_count = (
+                con_check.execute("SELECT COUNT(*) FROM silver.nyc_311_zoned").fetchone()[0]
+                if has_silver
+                else 0
+            )
+        finally:
+            con_check.close()
+        if cached_count > 0:
+            print(f"Warning: 311 request failed ({exc}); keeping {cached_count} existing silver.nyc_311_zoned rows.")
+            return
+        raise
 
     ingested_at = datetime.now(timezone.utc).isoformat()
     con = duckdb.connect("nyc_pulse.duckdb")
