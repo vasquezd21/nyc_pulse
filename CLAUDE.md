@@ -22,6 +22,8 @@ Use the project venv (`.venv/`). Install dependencies with `pip install -r requi
 
 Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative path.
 
+**CI** (`.github/workflows/ci.yml`, repo `vasquezd21/nyc_pulse`): on push and PR it runs `dbt parse` plus the code tests. Weekly, and on manual dispatch, it runs `pytest -m live`. CI has no real DB, so the dbt data and unit tests and the `data` marker don't run there. Commit with the noreply address that's set in this repo's git config.
+
 **Scheduled runs:** a launchd agent, `~/Library/LaunchAgents/com.nyc_pulse.pipeline.plist`, runs `run_pipeline.py` hourly and at login, and appends to `logs/pipeline.log`. The plist is not in the repo. Check it with `launchctl print gui/$(id -u)/com.nyc_pulse.pipeline`. Because of this agent, the DB may change under you, and a manual run may skip its snapshot because of the 15-minute cooldown.
 
 ## Architecture

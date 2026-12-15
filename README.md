@@ -1,5 +1,7 @@
 # NYC Pulse: Astoria / LIC Urban Intelligence
 
+[![CI](https://github.com/vasquezd21/nyc_pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/vasquezd21/nyc_pulse/actions/workflows/ci.yml)
+
 NYC Pulse answers one question for two Queens neighborhoods, Astoria and Long Island City: **where's lively tonight, and where's chill?**
 
 Every hour it pulls NYC 311 complaints, NYPD crash reports and the weather. A **dbt + DuckDB** medallion pipeline turns them into a lively score and a chill score for each of four zones. A small "Dispatcher" then turns the scores into a recommendation. It can use an LLM to write the answer, but it checks the answer against the gold table before showing it and falls back to a template if the check fails.
@@ -83,7 +85,7 @@ Each decision is written up with its context in [`DECISIONS.md`](DECISIONS.md).
 | pytest data checks (5) | `pytest -m data` | Quality checks on the real database after a run |
 | Live API checks (3) | `pytest -m live` | The three upstream APIs still return the expected fields |
 
-`run_pipeline.py` runs everything except the live API checks on every run.
+`run_pipeline.py` runs everything except the live API checks on every run. GitHub Actions compiles the dbt project and runs the code tests on every push and pull request. It runs the live API checks weekly.
 
 ## Getting started
 
