@@ -11,3 +11,7 @@
 ## 2026-12-12 — Upstream 311 Publishing Lag & Grounded Dispatcher
 - **Context:** NYC Open Data 311 feeds lag ~36–40 hours on weekends.
 - **Decision:** Allow `feed_age_hours <= 48.0` in data quality tests, emit an explicit stale-data caveat whenever `feed_age_hours > 24.0`, and validate all Dispatcher outputs against `gold.tonight_vibe` rows.
+
+## 2026-12-14 — Two-Tier Freshness Check
+- **Context:** The hard `feed_age_hours <= 48.0` test failed the pipeline whenever NYC's weekend 311 publishing lag ran long, even though ingestion was working.
+- **Decision:** Warn (pytest warning) between 48h and 96h; fail only above 96h, where stale data most likely means ingestion itself is broken. The Dispatcher's 24h stale caveat is unchanged.

@@ -1,4 +1,5 @@
 from pathlib import Path
+import warnings
 import duckdb
 import pytest
 
@@ -69,6 +70,10 @@ def test_no_nan_scores(vibe_rows):
         assert chill_score is not None and chill_score == chill_score
 
 
+STALE_WARN_HOURS = 48.0  # normal upstream 311 publishing lag can approach this on weekends
+STALE_FAIL_HOURS = 96.0  # beyond this, ingestion itself is likely broken
+
+
 def test_feed_age_is_valid_and_fresh(vibe_rows):
     con = duckdb.connect(str(DB_PATH), read_only=True)
     try:
@@ -78,7 +83,14 @@ def test_feed_age_is_valid_and_fresh(vibe_rows):
     for zone, age in ages:
         assert age is not None and age == age, f"{zone}: missing feed_age_hours"
         assert age >= 0.0, f"{zone}: negative feed_age_hours ({age})"
-        assert age <= 48.0, f"{zone}: stale feed ({age}h old) — refresh ingest_311.py"
+        assert age <= STALE_FAIL_HOURS, (
+            f"{zone}: feed is {age}h old (> {STALE_FAIL_HOURS}h) — check ingest_311.py and the Socrata feed"
+        )
+        if age > STALE_WARN_HOURS:
+            warnings.warn(
+                f"{zone}: 311 feed is {age}h old (> {STALE_WARN_HOURS}h); likely upstream publishing lag",
+                stacklevel=1,
+            )
 
 
 def test_crashes_table_has_unique_collision_ids():
