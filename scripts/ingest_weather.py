@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pathlib import Path
 import duckdb
 import pandas as pd
 import requests
@@ -19,9 +20,32 @@ def main() -> None:
         "past_days": 7,
         "forecast_days": 2,
     }
-    resp = requests.get(WEATHER_URL, params=params, timeout=30)
-    resp.raise_for_status()
-    payload = resp.json()
+    try:
+        resp = requests.get(WEATHER_URL, params=params, timeout=30)
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as exc:
+        if not Path("nyc_pulse.duckdb").exists():
+            raise
+        con_check = duckdb.connect("nyc_pulse.duckdb", read_only=True)
+        try:
+            has_silver = con_check.execute(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'silver' AND table_name = 'weather_hourly'"
+            ).fetchone()[0] > 0
+            cached = (
+                con_check.execute("SELECT COUNT(*), MAX(hour_ts) FROM silver.weather_hourly").fetchone()
+                if has_silver
+                else (0, None)
+            )
+        finally:
+            con_check.close()
+        if cached[0] > 0:
+            print(
+                f"Warning: weather request failed ({exc}); keeping {cached[0]} existing "
+                f"silver.weather_hourly rows (through {cached[1]})."
+            )
+            return
+        raise
 
     hourly = payload["hourly"]
     ingested_at = datetime.now(timezone.utc).isoformat()
