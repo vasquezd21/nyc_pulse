@@ -1,16 +1,22 @@
-# NYC Pulse — Astoria / LIC Urban Intelligence
+# NYC Pulse: Astoria / LIC Urban Intelligence
 
-A grounded medallion data pipeline and Dispatcher for Astoria and Long Island City, NYC, built on DuckDB and `pytest`.
+NYC Pulse answers one question for two Queens neighborhoods, Astoria and Long Island City: **where's lively tonight, and where's chill?**
+
+Every hour it pulls NYC 311 complaints, NYPD crash reports and the weather. A **dbt + DuckDB** medallion pipeline turns them into a lively score and a chill score for each of four zones. A small "Dispatcher" then turns the scores into a recommendation. It can use an LLM to write the answer, but it checks the answer against the gold table before showing it and falls back to a template if the check fails.
+
+```
+$ python scripts/dispatcher.py "Where's fun tonight?"
+Astoria / LIC Tonight Brief — Weather: 60.1°F, wet | Max 311 feed age: 45.6h
+Caveat: 311 activity data is older than 24h; refresh pipeline for fresher pulse.
+Top Lively: 30th Ave / Broadway (lively=61.7, chill=40.5, 311=316, smoothed_noise=0.21)
+Top Chill: Queensboro / LIC (chill=46.3, lively=44.0, 311=23, injury/crash=0.57)
+```
+
+**Stack:** Python · DuckDB · dbt-core + dbt-duckdb · pytest · OpenAI API (optional)
 
 ## Architecture
-- **Bronze (`bronze.311_raw`, `bronze.crashes_raw`, `bronze.weather_raw`):** Raw payloads from NYC Open Data 311 (`erm2-nwe9`), NYPD Motor Vehicle Collisions (`h9gi-nx95`), and Open-Meteo with `_ingested_at` metadata.
-- **Silver (`silver.nyc_311_zoned`, `silver.crashes_zoned`, `silver.weather_hourly`):** Typed, zoned records with deduplicated crash upserts keyed on `collision_id` and cached fallback when Socrata times out.
-- **Gold (`gold.tonight_vibe`, `gold.vibe_history`):** Dual `lively_score` and `chill_score` mart with Bayesian noise smoothing, `feed_age_hours` freshness tracking, and timestamped drift snapshots.
-- **Transformations (dbt):** Python ingests land bronze only, and a dbt project (`dbt_project/`, dbt-core + dbt-duckdb) builds all of silver and gold. Crash history is an incremental model (`delete+insert` on `collision_id`, full refresh disabled). Zoning is a shared macro. There are 45 dbt checks: data tests, singular tests, and unit tests that cover cleaning, zoning, incremental logic and the exact scoring formulas. `dbt source freshness` runs on the 311 feed.
 
-## Lineage
-
-Generated from the dbt manifest with `python scripts/render_lineage.py`. For the interactive version, run `dbt docs generate --static --project-dir dbt_project --profiles-dir dbt_project` and open `dbt_project/target/static_index.html`.
+Python scripts only fetch data and land it in **bronze**. Every **silver** and **gold** table is a dbt model. The diagram below is generated from the dbt manifest (`python scripts/render_lineage.py`).
 
 ```mermaid
 flowchart LR
@@ -50,13 +56,62 @@ flowchart LR
     n9 --> n7
 ```
 
-## Key Engineering Decisions (`DECISIONS.md`)
-- **Asymmetric time horizons:** 311 captures short-term neighborhood pulse (~36–40h lag on weekends), while NYPD collisions serve as a cumulative structural safety baseline.
-- **Bayesian noise smoothing:** Small-sample noise shares regress toward a 20% prior so low-volume zones are not over-penalized.
-- **Stale-feed transparency & grounding:** `feed_age_hours` over 24h triggers an explicit caveat in Dispatcher output and is verified by `validate_grounding()`.
+| Layer | Built by | What's in it |
+|---|---|---|
+| Bronze | Python ingest scripts | Raw API payloads: [311](https://data.cityofnewyork.us/d/erm2-nwe9) (latest 500), [NYPD collisions](https://data.cityofnewyork.us/d/h9gi-nx95) (latest 250), [Open-Meteo](https://open-meteo.com/) (7 days of history plus a 2-day forecast) |
+| Silver | dbt staging models | Typed, deduplicated records, each tagged with a zone; the **cumulative crash history** |
+| Gold | dbt marts | Per-zone 311 activity, the crash and injury baseline, and `tonight_vibe` with both scores |
+| Consumers | Python (dbt exposures) | The Dispatcher, plus an hourly score snapshot and drift check |
 
-## Commands
-- `python scripts/run_pipeline.py` — Run full pipeline, snapshot logger, and `pytest` suite
-- `dbt build --project-dir dbt_project --profiles-dir dbt_project` — Build dbt models and run their tests (from repo root)
-- `python scripts/dispatcher.py "Where's fun tonight?"` — Deterministic brief (no API key required)
-- `OPENAI_API_KEY="your_key_here" python scripts/dispatcher.py "Where should I go tonight?"` — Live LLM brief with grounding guardrail
+## Engineering highlights
+
+- **Incremental crash history that a full refresh can't wipe.** The NYPD pull only returns the latest 250 crashes, so the silver table is the only copy of older ones. It's a dbt incremental model keyed on `collision_id` (`delete+insert`, so NYPD's revisions overwrite the old row). It skips a pull it has already merged, and it sets `full_refresh: false` so `dbt build --full-refresh` can't silently rebuild it from a single pull.
+- **Freshness that reflects how the data is published.** NYC publishes 311 with a 36–40 hour delay on weekends. `dbt source freshness` measures the age of the newest complaint (converted from New York local time), warns at 48 hours and fails at 96. The Dispatcher adds an explicit caveat once data is more than 24 hours old.
+- **Bayesian smoothing.** Noise share is smoothed toward a 20% prior, `(noise + 5) / (total + 25)`, so a zone with 10 complaints doesn't swing to 80% noise on 8 calls.
+- **Grounded LLM output.** `validate_grounding()` rejects an answer that mentions none of the real zones, cites a `lively=`/`chill=` score that isn't in `gold.tonight_vibe`, or leaves out the stale-data caveat. A rejected answer falls back to the deterministic brief.
+- **Resilient hourly runs.** If an API call fails, that ingest keeps its cached bronze data and dbt rebuilds from it, so one outage doesn't break the run. A fresh database bootstraps the incremental model automatically.
+- **One source of truth for zones.** The zone boundaries are a single dbt macro (`assign_zone`), shared by the 311 and crash models.
+
+Each decision is written up with its context in [`DECISIONS.md`](DECISIONS.md).
+
+## Testing
+
+| Suite | Command | What it checks |
+|---|---|---|
+| dbt data tests (28) and unit tests (9) | `dbt build` | Uniqueness, nulls and allowed values on every model. Unit tests use made-up input rows to check cleaning, zoning cutoffs, the incremental filter, and the **exact scoring formulas** |
+| pytest code tests (14) | `pytest` | Builds a fake DuckDB with known inputs and runs the real dbt gold models on it. Checks smoothing, the rain penalty, forecast-vs-observed weather, snapshot cooldown, and Dispatcher grounding. Needs no network and no real data |
+| pytest data checks (5) | `pytest -m data` | Quality checks on the real database after a run |
+| Live API checks (3) | `pytest -m live` | The three upstream APIs still return the expected fields |
+
+`run_pipeline.py` runs everything except the live API checks on every run.
+
+## Getting started
+
+Tested with Python 3.14. The core pipeline needs no API keys.
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+python scripts/run_pipeline.py                    # ingest → dbt build → snapshot → freshness → tests
+python scripts/dispatcher.py "Where's fun tonight?"
+```
+
+Other commands (run from the repo root):
+
+```bash
+dbt build --project-dir dbt_project --profiles-dir dbt_project                  # models and dbt tests
+dbt docs generate --static --project-dir dbt_project --profiles-dir dbt_project # then open dbt_project/target/static_index.html
+OPENAI_API_KEY=... python scripts/dispatcher.py "Where should I go tonight?"    # LLM brief with grounding check
+```
+
+The database is a single local file, `nyc_pulse.duckdb`, created on the first run. On my machine the pipeline runs hourly under a macOS launchd agent; any scheduler that runs `run_pipeline.py` from the repo root works.
+
+## Project layout
+
+```
+scripts/            ingest_*.py (bronze), run_pipeline.py, dispatcher.py, snapshot + drift, render_lineage.py
+dbt_project/        models/staging (silver), models/marts (gold), macros/assign_zone.sql, tests/
+tests/              pytest: fixture DB (conftest.py), code tests, data checks, live API checks
+DECISIONS.md        dated engineering decisions
+```

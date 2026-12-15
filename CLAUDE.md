@@ -42,6 +42,7 @@ Data flow and table ownership. Python writes only bronze; dbt (`dbt_project/`) b
 - Each model publishes under the table name the pre-dbt Python used, so the Dispatcher and the snapshot scripts read the same tables as before. `generate_schema_name` makes `+schema: silver` mean `silver`, not `main_silver`, and `alias` maps `stg_weather_hourly` → `weather_hourly`.
 - Tests live in `models/*/_*.yml`: data tests plus dbt unit tests with inline input rows. Singular tests are in `dbt_project/tests/`. In dbt v1 here, `--select test_type:unit` matches nothing; use `dbt test --select <model>`.
 - `staging/` models materialize in schema `silver`, and `marts/` in `gold`.
+- **Fresh DB:** dbt unit tests on the incremental crash model need `silver.crashes_zoned` to exist (they read its column types), so `run_pipeline.py` runs a one-time `dbt run --select +stg_crashes_zoned` when that table is missing. A plain `dbt build` on an empty DB fails on that unit test.
 - To try risky dbt changes, especially to the incremental crash model, point dbt at a copy of the DB: `cp nyc_pulse.duckdb /tmp/x.duckdb && NYC_PULSE_DB=/tmp/x.duckdb .venv/bin/dbt build ...`.
 - 311 source freshness measures the newest `created_date`, converted from New York local time, not our ingest time.
 - The project uses **dbt-core v1 + dbt-duckdb, not dbt v2**. v2 bundles its own older DuckDB driver, which can't read this DB file written by `duckdb` 2.x. If you ever revisit v2, note that its DuckDB profile resolves relative `path`s from the working directory.
@@ -52,4 +53,4 @@ Data flow and table ownership. Python writes only bronze; dbt (`dbt_project/`) b
 
 **Dispatcher grounding** (`scripts/dispatcher.py`): `fetch_tonight_context` reads `gold.tonight_vibe`. `recommend_tonight` builds the deterministic brief. `ask_dispatcher` tries the LLM, then runs `validate_grounding`, which requires that the answer mention at least one real zone, that any `lively=`/`chill=` values it cites match gold rows exactly, and that it include a caveat when `feed_age_hours > 24`. Any validation failure or exception falls back to the deterministic brief. The tests import it via `sys.path` insertion of `scripts/`. If you change the brief's `lively=X`/`chill=X` text format, the validator regex has to change with it.
 
-The README names the bronze 311 table `bronze.311_raw`, but the code uses `bronze.nyc_311_raw`.
+The README is portfolio-facing and quotes test counts (dbt data and unit tests, pytest suites) and the lineage diagram. Update them when you add tests or models.
