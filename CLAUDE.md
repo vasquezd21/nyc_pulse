@@ -1,0 +1,42 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+NYC Pulse: a DuckDB medallion pipeline (bronze → silver → gold) that scores four Astoria/LIC zones for "lively" vs. "chill" tonight, plus a "Dispatcher" that turns the gold mart into a grounded recommendation. Data sources: NYC Open Data 311 (`erm2-nwe9`), NYPD collisions (`h9gi-nx95`), Open-Meteo weather. The reasons behind the modeling choices are in `DECISIONS.md`. Add a dated entry there when you change scoring or thresholds.
+
+## Commands
+
+Use the project venv (`.venv/`). It has no requirements file or pyproject. Dependencies: `duckdb`, `pandas`, `requests`, `pytest`, and optionally `openai`, which is not installed by default.
+
+- `python scripts/run_pipeline.py`: runs every ingest, build_gold, snapshot, drift check, then pytest, in order, and stops at the first failing step
+- Run one stage alone: `python scripts/ingest_311.py`, `ingest_crashes.py`, `ingest_weather.py`, `build_gold.py`, `log_vibe_snapshot.py`, `check_drift.py`
+- `python -m pytest`: offline tests only (`pytest.ini` adds `-m "not live"`)
+- `python -m pytest -m live`: live API schema smoke tests (network)
+- `python -m pytest tests/test_dispatcher_eval.py::test_ask_dispatcher_returns_grounded_output`: run a single test
+- `python scripts/dispatcher.py "Where's fun tonight?"`: deterministic brief. With `OPENAI_API_KEY` set it calls an LLM instead (model from `NYC_PULSE_MODEL`, default `gpt-4o-mini`).
+
+Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative path.
+
+## Architecture
+
+**The "offline" tests run against the real `nyc_pulse.duckdb`** (gitignored). They are not fixtures: they assert data-quality properties on whatever the last pipeline run produced, such as unique zones, no NaN scores, `feed_age_hours <= 48`, and unique `collision_id`. A stale or missing DB makes them fail, so re-run the pipeline before you decide a code change broke them.
+
+Data flow and table ownership. Each script writes its own layers:
+- `ingest_311.py` → `bronze.nyc_311_raw`, `silver.nyc_311_clean`, `silver.nyc_311_zoned`, **and `gold.zone_pulse`** (per-zone 311 counts and noise counts)
+- `ingest_crashes.py` → `bronze.crashes_raw`, `silver.crashes_clean`, `silver.crashes_zoned`. `crashes_zoned` is **cumulative**: it is upserted with a delete-then-insert on `collision_id` and never replaced. The other tables use `CREATE OR REPLACE`.
+- `ingest_weather.py` → `bronze.weather_raw`, `silver.weather_hourly`
+- `build_gold.py` → `gold.zone_weather_crashes` (per-zone crash/injury totals from `silver.crashes_zoned`, joined to weather by `hour_ts`; weather history covers only ~7 days, so most crashes don't match a weather row), then `gold.tonight_vibe` from `gold.zone_pulse` + `gold.zone_weather_crashes` + the latest `silver.weather_hourly` row. The `lively_score`/`chill_score` formulas and the Bayesian noise smoothing `(noise+5)/(total+25)` are inline SQL here.
+- `log_vibe_snapshot.py` → appends `gold.tonight_vibe` to `gold.vibe_history`, with a 15-minute cooldown
+- `check_drift.py` → compares the two most recent `vibe_history` captures (read-only)
+
+`dbt_project/models/{staging,marts}` holds only empty directories. dbt is not used yet.
+
+**Zoning:** each ingest script has its own `assign_zone(lat, lon)` with the same lat/lon cutoffs, and they differ only in the fallback labels (311: `Unknown`; crashes: `Missing Coords` / `Outside Box`). If you change the zone boundaries, update both. `ASTORIA_BOX` bounds the API queries.
+
+**Failure fallback:** when the API request fails, the 311 and crash ingests keep the existing silver table and exit successfully. They only raise if no cached table exists. The crash query has a hard-coded `crash_date >= '2026-06-01'` floor.
+
+**Dispatcher grounding** (`scripts/dispatcher.py`): `fetch_tonight_context` reads `gold.tonight_vibe`. `recommend_tonight` builds the deterministic brief. `ask_dispatcher` tries the LLM, then runs `validate_grounding`, which requires that the answer mention at least one real zone, that any `lively=`/`chill=` values it cites match gold rows exactly, and that it include a caveat when `feed_age_hours > 24`. Any validation failure or exception falls back to the deterministic brief. The tests import it via `sys.path` insertion of `scripts/`. If you change the brief's `lively=X`/`chill=X` text format, the validator regex has to change with it.
+
+The README names the bronze 311 table `bronze.311_raw`, but the code uses `bronze.nyc_311_raw`.
