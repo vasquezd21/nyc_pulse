@@ -99,7 +99,6 @@ def anthropic_agent(model: str) -> Agent:
             json={
                 "model": model,
                 "max_tokens": 800,
-                "temperature": 0,
                 "messages": [{"role": "user", "content": prompt}],
             },
             timeout=60,
