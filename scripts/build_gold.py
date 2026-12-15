@@ -5,6 +5,23 @@ def main() -> None:
     con = duckdb.connect("nyc_pulse.duckdb")
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")
 
+    # Per-zone structural crash baseline, rebuilt from the cumulative silver.crashes_zoned
+    # each run. Weather match only covers the ~7 days Open-Meteo history we ingest.
+    con.execute("""
+        CREATE OR REPLACE TABLE gold.zone_weather_crashes AS
+        SELECT
+            c.zone,
+            COUNT(*) AS total_crashes,
+            SUM(c.persons_injured) AS total_injured,
+            COUNT(w.hour_ts) AS weather_matched_crashes,
+            COUNT(*) FILTER (WHERE w.is_wet) AS wet_weather_crashes,
+            ROUND(AVG(w.temp_f), 1) AS avg_temp_f_at_crash
+        FROM silver.crashes_zoned c
+        LEFT JOIN silver.weather_hourly w USING (hour_ts)
+        WHERE c.zone NOT IN ('Missing Coords', 'Outside Box')
+        GROUP BY c.zone
+    """)
+
     con.execute("""
         CREATE OR REPLACE TABLE gold.tonight_vibe AS
         WITH latest_wx AS (
