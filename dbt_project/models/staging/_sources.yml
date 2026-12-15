@@ -7,6 +7,9 @@ sources:
       - name: weather_raw
         description: Open-Meteo hourly forecast plus 7 days of history for Astoria (scripts/ingest_weather.py).
 
+      - name: crashes_raw
+        description: Latest 250 NYPD collisions inside the Astoria box since 2026-06-01 (scripts/ingest_crashes.py), replaced each pull.
+
       - name: nyc_311_raw
         description: Latest 500 NYC 311 complaints inside the Astoria box (scripts/ingest_311.py), replaced each pull.
         config:

@@ -45,6 +45,35 @@ models:
               arguments:
                 values: ['Ditmars / Waterfront', '30th Ave / Broadway', 'Queensboro / LIC', 'Steinway / East Astoria', 'Unknown']
 
+  - name: stg_crashes
+    description: Typed collisions from the latest pull. Published as silver.crashes_clean.
+    config:
+      alias: crashes_clean
+    columns:
+      - name: collision_id
+        data_tests:
+          - unique
+          - not_null
+
+  - name: stg_crashes_zoned
+    description: >
+      Cumulative, zoned crash history upserted on collision_id. Published as silver.crashes_zoned;
+      build_gold.py reads it. Incremental with full_refresh disabled (see the model header).
+    columns:
+      - name: collision_id
+        data_tests:
+          - unique
+          - not_null
+      - name: zone
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Ditmars / Waterfront', '30th Ave / Broadway', 'Queensboro / LIC', 'Steinway / East Astoria', 'Missing Coords', 'Outside Box']
+      - name: persons_injured
+        data_tests:
+          - not_null
+
 unit_tests:
   - name: weather_dedupes_hours_and_flags_wet
     model: stg_weather_hourly
@@ -93,3 +122,53 @@ unit_tests:
       rows:
         - {complaint_id: "1", created_at: "2026-12-13 01:50:28", complaint_type: "Noise - Residential", descriptor: null, zip_code: "11103", lat: 40.77, lon: -73.92}
         - {complaint_id: "2", created_at: null, complaint_type: "Unspecified", descriptor: "Loud Music", zip_code: null, lat: null, lon: null}
+
+  - name: crashes_parse_dates_and_keep_one_row_per_collision
+    model: stg_crashes
+    given:
+      - input: source('bronze', 'crashes_raw')
+        rows:
+          - {collision_id: "100", crash_date: "2026-12-11T00:00:00.000", crash_time: "22:30", number_of_persons_injured: "2", number_of_persons_killed: "0", latitude: "40.77", longitude: "-73.92", borough: " QUEENS ", zip_code: "", contributing_factor_vehicle_1: "Unspecified", vehicle_type_code1: "Sedan", _ingested_at: "t1"}
+          - {collision_id: "100", crash_date: "2026-12-10T00:00:00.000", crash_time: "9:05", number_of_persons_injured: "1", number_of_persons_killed: "0", latitude: "40.77", longitude: "-73.92", borough: "QUEENS", zip_code: "11103", contributing_factor_vehicle_1: null, vehicle_type_code1: null, _ingested_at: "t1"}
+          - {collision_id: "101", crash_date: "2026-12-09T00:00:00.000", crash_time: null, number_of_persons_injured: "n/a", number_of_persons_killed: null, latitude: null, longitude: null, borough: null, zip_code: null, contributing_factor_vehicle_1: null, vehicle_type_code1: null, _ingested_at: "t1"}
+          - {collision_id: null, crash_date: "2026-12-09T00:00:00.000", crash_time: "10:00", number_of_persons_injured: "9", number_of_persons_killed: "0", latitude: null, longitude: null, borough: null, zip_code: null, contributing_factor_vehicle_1: null, vehicle_type_code1: null, _ingested_at: "t1"}
+    expect:
+      rows:
+        - {collision_id: "100", crash_at: "2026-12-11 22:30:00", hour_ts: "2026-12-11 22:00:00", borough: "QUEENS", zip_code: null, persons_injured: 2, persons_killed: 0}
+        - {collision_id: "101", crash_at: "2026-12-09 00:00:00", hour_ts: "2026-12-09 00:00:00", borough: null, zip_code: null, persons_injured: 0, persons_killed: 0}
+
+  - name: crashes_zoned_full_build_zones_every_row
+    model: stg_crashes_zoned
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_crashes')
+        rows:
+          - {collision_id: "a", lat: 40.765, lon: -73.905, _ingested_at: "2026-12-14T10:00:00+00:00"}
+          - {collision_id: "b", lat: 40.790, lon: -73.890, _ingested_at: "2026-12-14T10:00:00+00:00"}
+          - {collision_id: "c", lat: null, lon: null, _ingested_at: "2026-12-14T10:00:00+00:00"}
+          - {collision_id: "d", lat: 40.790, lon: -73.930, _ingested_at: "2026-12-14T10:00:00+00:00"}
+    expect:
+      rows:
+        - {collision_id: "a", zone: "Steinway / East Astoria"}
+        - {collision_id: "b", zone: "Outside Box"}
+        - {collision_id: "c", zone: "Missing Coords"}
+        - {collision_id: "d", zone: "Ditmars / Waterfront"}
+
+  - name: crashes_zoned_incremental_takes_only_new_pulls
+    model: stg_crashes_zoned
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: this
+        rows:
+          - {collision_id: "old", _ingested_at: "2026-12-14T10:00:00+00:00"}
+      - input: ref('stg_crashes')
+        rows:
+          - {collision_id: "already_merged", lat: 40.765, lon: -73.905, _ingested_at: "2026-12-14T10:00:00+00:00"}
+          - {collision_id: "new_pull", lat: 40.765, lon: -73.905, _ingested_at: "2026-12-14T11:00:00+00:00"}
+    expect:
+      rows:
+        - {collision_id: "new_pull", zone: "Steinway / East Astoria"}

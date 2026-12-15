@@ -19,3 +19,7 @@
 ## 2026-12-14 — 311 Freshness via dbt Source Freshness
 - **Context:** Moving the 311 silver/gold layers into dbt made source freshness available natively.
 - **Decision:** `bronze.nyc_311_raw` uses `loaded_at_field` = newest `created_date` (converted from New York local time), with the same 48h warn / 96h error thresholds as the pytest freshness check. It measures upstream publishing lag, not our ingest time, since we re-pull hourly regardless.
+
+## 2026-12-14 — Crash History as a Protected dbt Incremental Model
+- **Context:** The NYPD pull is capped at the latest 250 collisions, so `silver.crashes_zoned` is the only copy of older crashes. A routine `dbt build --full-refresh` would rebuild it from a single pull and silently drop that history.
+- **Decision:** `stg_crashes_zoned` is incremental (`unique_key=collision_id`, `delete+insert`, so NYPD revisions overwrite), `on_schema_change='fail'`, and `full_refresh=false`. An `_ingested_at` filter skips a bronze pull that has already been merged, for example when the API failed and bronze is stale.
