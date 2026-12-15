@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -14,14 +15,20 @@ STEPS = [
 ]
 
 
+def stamp() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 def main() -> int:
+    # flush=True keeps our headers ordered with child output when stdout is a file (launchd log)
+    print(f"\n##### Pipeline run started {stamp()} #####", flush=True)
     for label, cmd in STEPS:
-        print(f"\n=== {label} ===")
+        print(f"\n=== {label} ===", flush=True)
         res = subprocess.run(cmd, cwd=ROOT, check=False)
         if res.returncode != 0:
-            print(f"FAILED step '{label}' with exit code {res.returncode}", file=sys.stderr)
+            print(f"FAILED step '{label}' with exit code {res.returncode} at {stamp()}", file=sys.stderr, flush=True)
             return res.returncode
-    print("\nPipeline and test suite succeeded.")
+    print(f"\nPipeline and test suite succeeded at {stamp()}.", flush=True)
     return 0
 
 

@@ -19,6 +19,8 @@ Use the project venv (`.venv/`). Install dependencies with `pip install -r requi
 
 Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative path.
 
+**Scheduled runs:** a launchd agent, `~/Library/LaunchAgents/com.nyc_pulse.pipeline.plist`, runs `run_pipeline.py` hourly and at login, and appends to `logs/pipeline.log`. The plist is not in the repo. Check it with `launchctl print gui/$(id -u)/com.nyc_pulse.pipeline`. Because of this agent, the DB may change under you, and a manual run may skip its snapshot because of the 15-minute cooldown.
+
 ## Architecture
 
 **The "offline" tests run against the real `nyc_pulse.duckdb`** (gitignored). They are not fixtures: they assert data-quality properties on whatever the last pipeline run produced, such as unique zones, no NaN scores, and unique `collision_id`. Freshness has two tiers: `feed_age_hours` over 48 raises a pytest warning (normal weekend 311 lag), and only over 96 does the test fail. A stale or missing DB makes them fail, so re-run the pipeline before you decide a code change broke them.
