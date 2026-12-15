@@ -16,6 +16,35 @@ models:
         data_tests:
           - not_null
 
+  - name: stg_311_complaints
+    description: Typed, deduplicated 311 complaints. Published as silver.nyc_311_clean.
+    config:
+      alias: nyc_311_clean
+    columns:
+      - name: complaint_id
+        data_tests:
+          - unique
+          - not_null
+      - name: complaint_type
+        data_tests:
+          - not_null
+
+  - name: stg_311_zoned
+    description: 311 complaints tagged with an Astoria/LIC zone. Published as silver.nyc_311_zoned.
+    config:
+      alias: nyc_311_zoned
+    columns:
+      - name: complaint_id
+        data_tests:
+          - unique
+          - not_null
+      - name: zone
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Ditmars / Waterfront', '30th Ave / Broadway', 'Queensboro / LIC', 'Steinway / East Astoria', 'Unknown']
+
 unit_tests:
   - name: weather_dedupes_hours_and_flags_wet
     model: stg_weather_hourly
@@ -29,3 +58,38 @@ unit_tests:
       rows:
         - {hour_ts: "2026-12-14 18:00:00", temp_f: 52.0, precipitation_mm: 1.5, is_wet: true}
         - {hour_ts: "2026-12-14 19:00:00", temp_f: 49.0, precipitation_mm: null, is_wet: false}
+
+  - name: zones_311_by_coordinate_cutoffs
+    model: stg_311_zoned
+    description: One point per zone, a boundary case, and missing coordinates.
+    given:
+      - input: ref('stg_311_complaints')
+        rows:
+          - {complaint_id: "ditmars", lat: 40.775, lon: -73.920}
+          - {complaint_id: "broadway", lat: 40.765, lon: -73.915}
+          - {complaint_id: "lic", lat: 40.755, lon: -73.930}
+          - {complaint_id: "steinway", lat: 40.765, lon: -73.905}
+          - {complaint_id: "edge_772", lat: 40.772, lon: -73.918}
+          - {complaint_id: "no_coords", lat: null, lon: -73.920}
+    expect:
+      rows:
+        - {complaint_id: "ditmars", zone: "Ditmars / Waterfront"}
+        - {complaint_id: "broadway", zone: "30th Ave / Broadway"}
+        - {complaint_id: "lic", zone: "Queensboro / LIC"}
+        - {complaint_id: "steinway", zone: "Steinway / East Astoria"}
+        - {complaint_id: "edge_772", zone: "Ditmars / Waterfront"}
+        - {complaint_id: "no_coords", zone: "Unknown"}
+
+  - name: cleans_311_fields_and_dedupes
+    model: stg_311_complaints
+    given:
+      - input: source('bronze', 'nyc_311_raw')
+        rows:
+          - {unique_key: "1", created_date: "2026-12-13T01:50:28.000", complaint_type: "  Noise - Residential ", descriptor: "", incident_zip: "11103", latitude: "40.77", longitude: "-73.92", _ingested_at: "t1"}
+          - {unique_key: "1", created_date: "2026-12-13T01:50:28.000", complaint_type: "  Noise - Residential ", descriptor: "", incident_zip: "11103", latitude: "40.77", longitude: "-73.92", _ingested_at: "t1"}
+          - {unique_key: "2", created_date: "not a date", complaint_type: "", descriptor: "Loud Music", incident_zip: " ", latitude: "bad", longitude: null, _ingested_at: "t1"}
+          - {unique_key: null, created_date: "2026-12-13T00:00:00.000", complaint_type: "Noise", descriptor: null, incident_zip: null, latitude: null, longitude: null, _ingested_at: "t1"}
+    expect:
+      rows:
+        - {complaint_id: "1", created_at: "2026-12-13 01:50:28", complaint_type: "Noise - Residential", descriptor: null, zip_code: "11103", lat: 40.77, lon: -73.92}
+        - {complaint_id: "2", created_at: null, complaint_type: "Unspecified", descriptor: "Loud Music", zip_code: null, lat: null, lon: null}

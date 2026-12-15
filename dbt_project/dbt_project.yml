@@ -4,9 +4,13 @@ profile: nyc_pulse
 
 model-paths: ["models"]
 macro-paths: ["macros"]
+test-paths: ["tests"]
 
 models:
   nyc_pulse:
     staging:
       +schema: silver
+      +materialized: table
+    marts:
+      +schema: gold
       +materialized: table

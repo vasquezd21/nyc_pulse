@@ -15,3 +15,7 @@
 ## 2026-12-14 — Two-Tier Freshness Check
 - **Context:** The hard `feed_age_hours <= 48.0` test failed the pipeline whenever NYC's weekend 311 publishing lag ran long, even though ingestion was working.
 - **Decision:** Warn (pytest warning) between 48h and 96h; fail only above 96h, where stale data most likely means ingestion itself is broken. The Dispatcher's 24h stale caveat is unchanged.
+
+## 2026-12-14 — 311 Freshness via dbt Source Freshness
+- **Context:** Moving the 311 silver/gold layers into dbt made source freshness available natively.
+- **Decision:** `bronze.nyc_311_raw` uses `loaded_at_field` = newest `created_date` (converted from New York local time), with the same 48h warn / 96h error thresholds as the pytest freshness check. It measures upstream publishing lag, not our ingest time, since we re-pull hourly regardless.

@@ -1,0 +1,29 @@
+version: 2
+
+models:
+  - name: zone_pulse
+    description: Per-zone 311 activity (counts, noise counts, newest report). Published as gold.zone_pulse; build_gold.py reads it.
+    columns:
+      - name: zone
+        data_tests:
+          - unique
+          - not_null
+      - name: latest_report_at
+        description: Newest complaint in the zone (naive New York local time). Drives feed_age_hours.
+        data_tests:
+          - not_null
+
+unit_tests:
+  - name: zone_pulse_counts_noise_case_insensitively
+    model: zone_pulse
+    given:
+      - input: ref('stg_311_zoned')
+        rows:
+          - {zone: "A", complaint_type: "Noise - Residential", created_at: "2026-12-13 01:00:00", lat: 40.77, lon: -73.92}
+          - {zone: "A", complaint_type: "NOISE - STREET/SIDEWALK", created_at: "2026-12-13 02:00:00", lat: 40.77, lon: -73.92}
+          - {zone: "A", complaint_type: "Illegal Parking", created_at: "2026-12-12 23:00:00", lat: null, lon: null}
+          - {zone: "B", complaint_type: "Blocked Driveway", created_at: "2026-12-13 00:30:00", lat: 40.76, lon: -73.93}
+    expect:
+      rows:
+        - {zone: "A", total_reports: 3, noise_reports: 2, latest_report_at: "2026-12-13 02:00:00", missing_coords: 1}
+        - {zone: "B", total_reports: 1, noise_reports: 0, latest_report_at: "2026-12-13 00:30:00", missing_coords: 0}

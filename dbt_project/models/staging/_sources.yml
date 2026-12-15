@@ -6,3 +6,13 @@ sources:
     tables:
       - name: weather_raw
         description: Open-Meteo hourly forecast plus 7 days of history for Astoria (scripts/ingest_weather.py).
+
+      - name: nyc_311_raw
+        description: Latest 500 NYC 311 complaints inside the Astoria box (scripts/ingest_311.py), replaced each pull.
+        config:
+          # Freshness = age of the newest complaint, not of our ingest: NYC publishes 311 with a
+          # ~36-40h weekend lag (see DECISIONS.md). created_date is naive New York local time.
+          loaded_at_field: "timezone('America/New_York', try_cast(created_date as timestamp))"
+          freshness:
+            warn_after: {count: 48, period: hour}
+            error_after: {count: 96, period: hour}
