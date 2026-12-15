@@ -14,7 +14,7 @@ def main() -> None:
         "longitude": ASTORIA_LON,
         "hourly": "temperature_2m,precipitation,wind_speed_10m",
         "temperature_unit": "fahrenheit",
-        "wind_speed_unit": "mph",
+        "wind_speed_unit": "kmh",
         "timezone": "America/New_York",
         "past_days": 7,
         "forecast_days": 2,
