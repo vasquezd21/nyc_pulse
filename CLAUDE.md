@@ -13,6 +13,7 @@ Use the project venv (`.venv/`). Install dependencies with `pip install -r requi
 - `python scripts/run_pipeline.py`: runs every ingest, `dbt build` (all silver and gold), snapshot, drift check, `dbt source freshness`, then pytest, in order, and stops at the first failing step
 - Run one stage alone: `python scripts/ingest_311.py`, `ingest_crashes.py`, `ingest_weather.py`, `log_vibe_snapshot.py`, `check_drift.py`
 - `.venv/bin/dbt build --project-dir dbt_project --profiles-dir dbt_project`: build the dbt models and run their data and unit tests. Run it from the repo root. Add `--select stg_weather_hourly` for one model, or use `dbt test --select <model>` for tests only.
+- `.venv/bin/dbt docs generate --static --project-dir dbt_project --profiles-dir dbt_project`: docs site with lineage graph, written to `dbt_project/target/static_index.html` (single file, no server needed). After you add or rename models, regenerate it and update the README Mermaid diagram with `python scripts/render_lineage.py`. Downstream Python consumers are declared as dbt exposures in `models/exposures.yml`.
 - `python -m pytest`: code tests on a synthetic fixture DB. They need no network and no real DB, but they do run dbt, so they take ~10s (`pytest.ini` adds `-m "not live and not data"`).
 - `python -m pytest -m data`: data-quality checks on the real `nyc_pulse.duckdb`
 - `python -m pytest -m live`: live API schema smoke tests (network)

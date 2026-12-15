@@ -1,0 +1,26 @@
+version: 2
+
+exposures:
+  - name: dispatcher
+    label: Dispatcher
+    type: application
+    maturity: medium
+    description: >
+      scripts/dispatcher.py. Turns gold.tonight_vibe into a "where to go tonight" brief,
+      optionally through an LLM whose answer must pass validate_grounding against these rows.
+    depends_on:
+      - ref('tonight_vibe')
+    owner:
+      name: David Vasquez
+
+  - name: vibe_history
+    label: Vibe history and drift
+    type: analysis
+    maturity: medium
+    description: >
+      scripts/log_vibe_snapshot.py appends gold.tonight_vibe to gold.vibe_history (15-minute cooldown);
+      scripts/check_drift.py compares the two most recent snapshots.
+    depends_on:
+      - ref('tonight_vibe')
+    owner:
+      name: David Vasquez
