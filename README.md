@@ -6,6 +6,7 @@ A grounded medallion data pipeline and Dispatcher for Astoria and Long Island Ci
 - **Bronze (`bronze.311_raw`, `bronze.crashes_raw`, `bronze.weather_raw`):** Raw payloads from NYC Open Data 311 (`erm2-nwe9`), NYPD Motor Vehicle Collisions (`h9gi-nx95`), and Open-Meteo with `_ingested_at` metadata.
 - **Silver (`silver.nyc_311_zoned`, `silver.crashes_zoned`, `silver.weather_hourly`):** Typed, zoned records with deduplicated crash upserts keyed on `collision_id` and cached fallback when Socrata times out.
 - **Gold (`gold.tonight_vibe`, `gold.vibe_history`):** Dual `lively_score` and `chill_score` mart with Bayesian noise smoothing, `feed_age_hours` freshness tracking, and timestamped drift snapshots.
+- **Transformations (dbt):** Python ingests land bronze; silver and gold are being migrated into a dbt project (`dbt_project/`, dbt-core + dbt-duckdb) with data tests and unit tests. Weather (`stg_weather_hourly` → `silver.weather_hourly`) is migrated.
 
 ## Key Engineering Decisions (`DECISIONS.md`)
 - **Asymmetric time horizons:** 311 captures short-term neighborhood pulse (~36–40h lag on weekends), while NYPD collisions serve as a cumulative structural safety baseline.
@@ -14,5 +15,6 @@ A grounded medallion data pipeline and Dispatcher for Astoria and Long Island Ci
 
 ## Commands
 - `python scripts/run_pipeline.py` — Run full pipeline, snapshot logger, and `pytest` suite
+- `dbt build --project-dir dbt_project --profiles-dir dbt_project` — Build dbt models and run their tests (from repo root)
 - `python scripts/dispatcher.py "Where's fun tonight?"` — Deterministic brief (no API key required)
 - `OPENAI_API_KEY="your_key_here" python scripts/dispatcher.py "Where should I go tonight?"` — Live LLM brief with grounding guardrail

@@ -1,0 +1,12 @@
+name: nyc_pulse
+version: "1.0.0"
+profile: nyc_pulse
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+
+models:
+  nyc_pulse:
+    staging:
+      +schema: silver
+      +materialized: table

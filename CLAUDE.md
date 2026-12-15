@@ -10,8 +10,9 @@ NYC Pulse: a DuckDB medallion pipeline (bronze → silver → gold) that scores 
 
 Use the project venv (`.venv/`). Install dependencies with `pip install -r requirements.txt` (exact pins). `openai` is needed only for the LLM Dispatcher path.
 
-- `python scripts/run_pipeline.py`: runs every ingest, build_gold, snapshot, drift check, then pytest, in order, and stops at the first failing step
+- `python scripts/run_pipeline.py`: runs every ingest, `dbt build`, build_gold, snapshot, drift check, then pytest, in order, and stops at the first failing step
 - Run one stage alone: `python scripts/ingest_311.py`, `ingest_crashes.py`, `ingest_weather.py`, `build_gold.py`, `log_vibe_snapshot.py`, `check_drift.py`
+- `.venv/bin/dbt build --project-dir dbt_project --profiles-dir dbt_project`: build the dbt models and run their data and unit tests. Run it from the repo root. Add `--select stg_weather_hourly` for one model, or use `dbt test --select <model>` for tests only.
 - `python -m pytest`: code tests on a synthetic fixture DB. They need no network and no real DB (`pytest.ini` adds `-m "not live and not data"`).
 - `python -m pytest -m data`: data-quality checks on the real `nyc_pulse.duckdb`
 - `python -m pytest -m live`: live API schema smoke tests (network)
@@ -31,12 +32,15 @@ Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative pat
 Data flow and table ownership. Each script writes its own layers:
 - `ingest_311.py` → `bronze.nyc_311_raw`, `silver.nyc_311_clean`, `silver.nyc_311_zoned`, **and `gold.zone_pulse`** (per-zone 311 counts and noise counts)
 - `ingest_crashes.py` → `bronze.crashes_raw`, `silver.crashes_clean`, `silver.crashes_zoned`. `crashes_zoned` is **cumulative**: it is upserted with a delete-then-insert on `collision_id` and never replaced. The other tables use `CREATE OR REPLACE`.
-- `ingest_weather.py` → `bronze.weather_raw`, `silver.weather_hourly`
+- `ingest_weather.py` → `bronze.weather_raw` only. dbt model `stg_weather_hourly` builds `silver.weather_hourly` from it.
 - `build_gold.py` → `gold.zone_weather_crashes` (per-zone crash/injury totals from `silver.crashes_zoned`, joined to weather by `hour_ts`; weather history covers only ~7 days, so most crashes don't match a weather row), then `gold.tonight_vibe` from `gold.zone_pulse` + `gold.zone_weather_crashes` + the latest `silver.weather_hourly` row. The `lively_score`/`chill_score` formulas and the Bayesian noise smoothing `(noise+5)/(total+25)` are inline SQL here.
 - `log_vibe_snapshot.py` → appends `gold.tonight_vibe` to `gold.vibe_history`, with a 15-minute cooldown
 - `check_drift.py` → compares the two most recent `vibe_history` captures (read-only)
 
-`dbt_project/models/{staging,marts}` holds only empty directories. dbt is not used yet.
+**dbt (in progress):** the goal is for Python to write only bronze and dbt to own silver and gold. Weather is migrated; 311, crashes and gold are still built in Python.
+- Each model is published under the existing table name, so downstream Python is unchanged. `generate_schema_name` makes `+schema: silver` mean `silver`, not `main_silver`, and `alias` maps `stg_weather_hourly` → `weather_hourly`.
+- Tests live in `models/staging/_staging.yml`: data tests plus a dbt unit test with inline bronze rows.
+- The project uses **dbt-core v1 + dbt-duckdb, not dbt v2**. v2 bundles its own older DuckDB driver, which can't read this DB file written by `duckdb` 2.x. If you ever revisit v2, note that its DuckDB profile resolves relative `path`s from the working directory.
 
 **Zoning:** each ingest script has its own `assign_zone(lat, lon)` with the same lat/lon cutoffs, and they differ only in the fallback labels (311: `Unknown`; crashes: `Missing Coords` / `Outside Box`). If you change the zone boundaries, update both. `ASTORIA_BOX` bounds the API queries.
 

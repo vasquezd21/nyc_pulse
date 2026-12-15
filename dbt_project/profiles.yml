@@ -1,0 +1,10 @@
+nyc_pulse:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      # dbt v2 resolves relative paths from the working directory, not this file.
+      # Run dbt from the repo root (as run_pipeline.py does), or set NYC_PULSE_DB.
+      path: "{{ env_var('NYC_PULSE_DB', 'nyc_pulse.duckdb') }}"
+      schema: main
+      threads: 1

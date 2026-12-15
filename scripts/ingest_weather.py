@@ -29,12 +29,12 @@ def main() -> None:
             raise
         con_check = duckdb.connect("nyc_pulse.duckdb", read_only=True)
         try:
-            has_silver = con_check.execute(
-                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'silver' AND table_name = 'weather_hourly'"
+            has_bronze = con_check.execute(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'bronze' AND table_name = 'weather_raw'"
             ).fetchone()[0] > 0
             cached = (
-                con_check.execute("SELECT COUNT(*), MAX(hour_ts) FROM silver.weather_hourly").fetchone()
-                if has_silver
+                con_check.execute("SELECT COUNT(*), MAX(time) FROM bronze.weather_raw").fetchone()
+                if has_bronze
                 else (0, None)
             )
         finally:
@@ -42,7 +42,7 @@ def main() -> None:
         if cached[0] > 0:
             print(
                 f"Warning: weather request failed ({exc}); keeping {cached[0]} existing "
-                f"silver.weather_hourly rows (through {cached[1]})."
+                f"bronze.weather_raw rows (through {cached[1]})."
             )
             return
         raise
@@ -61,30 +61,10 @@ def main() -> None:
     con.execute("CREATE SCHEMA IF NOT EXISTS bronze")
     con.execute("CREATE OR REPLACE TABLE bronze.weather_raw AS SELECT * FROM raw_df")
 
-    con.execute("CREATE SCHEMA IF NOT EXISTS silver")
-    con.execute("""
-        CREATE OR REPLACE TABLE silver.weather_hourly AS
-        SELECT
-            CAST(time AS TIMESTAMP) AS hour_ts,
-            CAST(temperature_2m AS DOUBLE) AS temp_f,
-            CAST(precipitation AS DOUBLE) AS precipitation_mm,
-            CAST(wind_speed_10m AS DOUBLE) AS wind_kmh,
-            (COALESCE(CAST(precipitation AS DOUBLE), 0.0) > 0.0) AS is_wet,
-            _ingested_at
-        FROM bronze.weather_raw
-        QUALIFY ROW_NUMBER() OVER (PARTITION BY time ORDER BY _ingested_at DESC) = 1
-    """)
-
-    print("SILVER WEATHER SAMPLE (RECENT 4 HOURS):")
-    print(
-        con.execute("""
-            SELECT hour_ts, temp_f, precipitation_mm, is_wet
-            FROM silver.weather_hourly
-            WHERE hour_ts <= CURRENT_TIMESTAMP
-            ORDER BY hour_ts DESC
-            LIMIT 4
-        """).df().to_string(index=False)
-    )
+    n, first_hour, last_hour = con.execute(
+        "SELECT COUNT(*), MIN(time), MAX(time) FROM bronze.weather_raw"
+    ).fetchone()
+    print(f"BRONZE WEATHER: {n} hourly rows ({first_hour} to {last_hour}); dbt builds silver.weather_hourly.")
     con.close()
 
 

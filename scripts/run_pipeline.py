@@ -4,10 +4,13 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+DBT = str(Path(sys.executable).parent / "dbt")  # dbt from the same venv
+DBT_ARGS = ["--project-dir", "dbt_project", "--profiles-dir", "dbt_project"]
 STEPS = [
     ("Ingest 311", [sys.executable, "scripts/ingest_311.py"]),
     ("Ingest Crashes", [sys.executable, "scripts/ingest_crashes.py"]),
     ("Ingest Weather", [sys.executable, "scripts/ingest_weather.py"]),
+    ("dbt Build (silver)", [DBT, "--no-use-colors", "build", *DBT_ARGS]),
     ("Build Gold Vibe", [sys.executable, "scripts/build_gold.py"]),
     ("Log Vibe Snapshot", [sys.executable, "scripts/log_vibe_snapshot.py"]),
     ("Check Vibe Drift", [sys.executable, "scripts/check_drift.py"]),

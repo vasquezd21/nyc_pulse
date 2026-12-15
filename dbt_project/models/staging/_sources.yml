@@ -1,0 +1,8 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: Raw API payloads written by the Python ingest scripts.
+    tables:
+      - name: weather_raw
+        description: Open-Meteo hourly forecast plus 7 days of history for Astoria (scripts/ingest_weather.py).

@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: stg_weather_hourly
+    description: Typed hourly Astoria weather. Published as silver.weather_hourly, which build_gold.py reads.
+    config:
+      alias: weather_hourly
+    columns:
+      - name: hour_ts
+        description: Local (America/New_York) hour, naive timestamp.
+        data_tests:
+          - unique
+          - not_null
+      - name: is_wet
+        description: True when precipitation_mm > 0.
+        data_tests:
+          - not_null
+
+unit_tests:
+  - name: weather_dedupes_hours_and_flags_wet
+    model: stg_weather_hourly
+    given:
+      - input: source('bronze', 'weather_raw')
+        rows:
+          - {time: "2026-12-14T18:00", temperature_2m: 50.0, precipitation: 0.0, wind_speed_10m: 5.0, _ingested_at: "2026-12-14T10:00:00+00:00"}
+          - {time: "2026-12-14T18:00", temperature_2m: 52.0, precipitation: 1.5, wind_speed_10m: 6.0, _ingested_at: "2026-12-14T20:00:00+00:00"}
+          - {time: "2026-12-14T19:00", temperature_2m: 49.0, precipitation: null, wind_speed_10m: 4.0, _ingested_at: "2026-12-14T20:00:00+00:00"}
+    expect:
+      rows:
+        - {hour_ts: "2026-12-14 18:00:00", temp_f: 52.0, precipitation_mm: 1.5, is_wet: true}
+        - {hour_ts: "2026-12-14 19:00:00", temp_f: 49.0, precipitation_mm: null, is_wet: false}
