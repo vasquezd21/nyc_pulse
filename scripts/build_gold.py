@@ -1,8 +1,8 @@
 import duckdb
 
 
-def main() -> None:
-    con = duckdb.connect("nyc_pulse.duckdb")
+def main(db_path: str = "nyc_pulse.duckdb") -> None:
+    con = duckdb.connect(db_path)
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")
 
     # Per-zone structural crash baseline, rebuilt from the cumulative silver.crashes_zoned

@@ -12,9 +12,10 @@ Use the project venv (`.venv/`). Install dependencies with `pip install -r requi
 
 - `python scripts/run_pipeline.py`: runs every ingest, build_gold, snapshot, drift check, then pytest, in order, and stops at the first failing step
 - Run one stage alone: `python scripts/ingest_311.py`, `ingest_crashes.py`, `ingest_weather.py`, `build_gold.py`, `log_vibe_snapshot.py`, `check_drift.py`
-- `python -m pytest`: offline tests only (`pytest.ini` adds `-m "not live"`)
+- `python -m pytest`: code tests on a synthetic fixture DB. They need no network and no real DB (`pytest.ini` adds `-m "not live and not data"`).
+- `python -m pytest -m data`: data-quality checks on the real `nyc_pulse.duckdb`
 - `python -m pytest -m live`: live API schema smoke tests (network)
-- `python -m pytest tests/test_dispatcher_eval.py::test_ask_dispatcher_returns_grounded_output`: run a single test
+- `python -m pytest tests/test_gold_logic.py::test_wet_weather_penalizes_both_scores`: run a single test
 - `python scripts/dispatcher.py "Where's fun tonight?"`: deterministic brief. With `OPENAI_API_KEY` set it calls an LLM instead (model from `NYC_PULSE_MODEL`, default `gpt-4o-mini`).
 
 Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative path.
@@ -23,7 +24,9 @@ Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative pat
 
 ## Architecture
 
-**The "offline" tests run against the real `nyc_pulse.duckdb`** (gitignored). They are not fixtures: they assert data-quality properties on whatever the last pipeline run produced, such as unique zones, no NaN scores, and unique `collision_id`. Freshness has two tiers: `feed_age_hours` over 48 raises a pytest warning (normal weekend 311 lag), and only over 96 does the test fail. A stale or missing DB makes them fail, so re-run the pipeline before you decide a code change broke them.
+**There are two kinds of tests.**
+- **Code tests** (`test_gold_logic.py`, `test_dispatcher_eval.py`): `tests/conftest.py` builds a temporary DuckDB. It writes known `gold.zone_pulse`, `silver.crashes_zoned` and `silver.weather_hourly` rows, then runs the real `build_gold.main(db_path)` on them. Use the `make_db(wet=..., feed_age_hours=...)` factory to build variants. The Dispatcher tests unset `OPENAI_API_KEY`, so they never call the LLM. If you change scoring constants or formulas, update the expectations in `test_gold_logic.py`.
+- **Data tests** (`test_gold_vibe.py`, marker `data`): they assert data-quality properties on whatever the last run left in the real `nyc_pulse.duckdb`, such as unique zones, no NaN scores and unique `collision_id`. Freshness has two tiers: `feed_age_hours` over 48 raises a pytest warning (normal weekend 311 lag), and only over 96 does the test fail. `run_pipeline.py` runs both kinds (`-m "not live"`).
 
 Data flow and table ownership. Each script writes its own layers:
 - `ingest_311.py` → `bronze.nyc_311_raw`, `silver.nyc_311_clean`, `silver.nyc_311_zoned`, **and `gold.zone_pulse`** (per-zone 311 counts and noise counts)

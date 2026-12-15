@@ -1,7 +1,10 @@
+"""Data-quality checks on the real nyc_pulse.duckdb (marker: data; run by run_pipeline.py)."""
 from pathlib import Path
 import warnings
 import duckdb
 import pytest
+
+pytestmark = pytest.mark.data
 
 DB_PATH = Path(__file__).resolve().parent.parent / "nyc_pulse.duckdb"
 
