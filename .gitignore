@@ -7,3 +7,4 @@ nyc_pulse.duckdb.wal
 logs/
 dbt_project/target/
 dbt_project/.user.yml
+evals/results/

@@ -27,3 +27,7 @@
 ## 2026-12-14 — Gold Marts in dbt; Snapshot History Stays in Python
 - **Context:** With every silver table in dbt, `build_gold.py` was the last Python transform.
 - **Decision:** `zone_weather_crashes` and `tonight_vibe` are now dbt marts with identical SQL, and the scoring formulas are pinned by the `tonight_vibe_scores` unit test. `gold.vibe_history` stays in Python (`log_vibe_snapshot.py`): it's an append-only log with a 15-minute cooldown, not change tracking, so a dbt snapshot (SCD2) is the wrong fit.
+
+## 2026-12-14 — Accuracy Check for Text-to-SQL Agents
+- **Context:** The Dispatcher's grounding check covers one fixed answer format. An AI analyst that writes its own SQL can return a number that looks right and isn't, and nothing in the output says which.
+- **Decision:** `scripts/eval_agent.py` grades an agent on 20 golden questions by comparing query *results* with analyst-approved reference SQL (column names and extra columns ignored, numbers within 0.01 unless a question sets its own tolerance, order checked only for rankings). Business definitions live in `evals/definitions.md` and can be switched off with `--no-definitions` to measure what they add. Agent SQL runs on a read-only connection and must be a single SELECT/WITH. The LLM run is manual, not part of the hourly pipeline, because it costs API calls; pytest covers the grader and proves every reference query runs on the fixture DB.

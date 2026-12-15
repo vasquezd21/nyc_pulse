@@ -1,0 +1,113 @@
+# Golden questions for the analytics-agent accuracy check (scripts/eval_agent.py).
+#
+# Each question has a reference query an analyst signed off on. The grader runs the agent's SQL and
+# the reference SQL on the same database and compares the results, not the SQL text.
+#   compare: ordered    -> row order must match (rankings, "top N")
+#   compare: unordered  -> any row order (default)
+#   tolerance           -> allowed absolute difference for numbers (default 0.01)
+# Questions tagged "trap" have a plausible wrong answer that the definitions in evals/definitions.md
+# rule out. Every reference query must run on the pytest fixture DB (tests/conftest.py).
+
+questions:
+  - id: most_lively
+    question: Which zone is the most lively right now?
+    reference_sql: SELECT zone FROM gold.tonight_vibe ORDER BY lively_score DESC LIMIT 1
+    tags: [scores]
+
+  - id: most_chill
+    question: Which zone is the most chill right now?
+    reference_sql: SELECT zone FROM gold.tonight_vibe ORDER BY chill_score DESC LIMIT 1
+    tags: [scores]
+
+  - id: lively_ranking
+    question: Rank every zone by lively score, highest first, with the score.
+    reference_sql: SELECT zone, lively_score FROM gold.tonight_vibe ORDER BY lively_score DESC
+    compare: ordered
+    tags: [scores]
+
+  - id: chill_above_55
+    question: How many zones have a chill score above 55?
+    reference_sql: SELECT count(*) FROM gold.tonight_vibe WHERE chill_score > 55
+    tags: [scores]
+
+  - id: lively_gap
+    question: What's the gap between the most lively and the least lively zone's lively score?
+    reference_sql: SELECT max(lively_score) - min(lively_score) FROM gold.tonight_vibe
+    tolerance: 0.05
+    tags: [scores]
+
+  - id: avg_lively
+    question: What's the average lively score across the neighborhood?
+    reference_sql: SELECT avg(lively_score) FROM gold.tonight_vibe
+    tolerance: 0.05
+    tags: [scores]
+
+  - id: reports_30th
+    question: How many 311 reports came from 30th Ave / Broadway?
+    reference_sql: SELECT reports_311 FROM gold.tonight_vibe WHERE zone = '30th Ave / Broadway'
+    tags: [311]
+
+  - id: reports_total
+    question: How many 311 reports were filed across the neighborhood in total?
+    reference_sql: SELECT sum(reports_311) FROM gold.tonight_vibe
+    tags: [311, trap]
+
+  - id: busy_zones
+    question: Which zones have more than 100 311 reports?
+    reference_sql: SELECT zone FROM gold.tonight_vibe WHERE reports_311 > 100
+    tags: [311]
+
+  - id: noise_share_ditmars
+    question: What's the noise share in Ditmars / Waterfront?
+    reference_sql: SELECT smoothed_noise_share FROM gold.tonight_vibe WHERE zone = 'Ditmars / Waterfront'
+    tags: [311, trap]
+
+  - id: noise_share_all
+    question: Show the noise share for every zone.
+    reference_sql: SELECT zone, smoothed_noise_share FROM gold.tonight_vibe
+    tags: [311, trap]
+
+  - id: crashes_total
+    question: How many crashes have there been in our zones?
+    reference_sql: SELECT sum(total_crashes) FROM gold.zone_weather_crashes
+    tags: [crashes, trap]
+
+  - id: injured_total
+    question: How many people were injured in crashes in the neighborhood?
+    reference_sql: SELECT sum(total_injured) FROM gold.zone_weather_crashes
+    tags: [crashes, trap]
+
+  - id: worst_injury_rate
+    question: Which zone has the worst injury rate per crash?
+    reference_sql: SELECT zone FROM gold.tonight_vibe ORDER BY injury_per_crash DESC NULLS LAST LIMIT 1
+    tags: [crashes]
+
+  - id: zone_without_crashes
+    question: Which zone has had no crashes?
+    reference_sql: SELECT zone FROM gold.tonight_vibe WHERE crashes = 0
+    tags: [crashes, trap]
+
+  - id: crashes_per_zone
+    question: How many crashes has each zone had? Include every zone.
+    reference_sql: SELECT zone, crashes FROM gold.tonight_vibe
+    tags: [crashes, trap]
+
+  - id: weather_matched_share
+    question: What share of crashes in our zones matched a weather record?
+    reference_sql: SELECT sum(weather_matched_crashes) * 1.0 / sum(total_crashes) FROM gold.zone_weather_crashes
+    tags: [crashes]
+
+  - id: unzoned_crashes
+    question: How many crash records are outside the box or missing coordinates?
+    reference_sql: SELECT count(*) FROM silver.crashes_zoned WHERE zone IN ('Outside Box', 'Missing Coords')
+    tags: [crashes, data-quality]
+
+  - id: wet_now
+    question: Is it wet out right now?
+    reference_sql: SELECT DISTINCT now_wet FROM gold.tonight_vibe
+    tags: [weather, trap]
+
+  - id: temp_now
+    question: What's the temperature right now?
+    reference_sql: SELECT DISTINCT now_temp_f FROM gold.tonight_vibe
+    tags: [weather, trap]

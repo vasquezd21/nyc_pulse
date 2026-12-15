@@ -70,6 +70,7 @@ flowchart LR
 - **Incremental crash history that a full refresh can't wipe.** The NYPD pull only returns the latest 250 crashes, so the silver table is the only copy of older ones. It's a dbt incremental model keyed on `collision_id` (`delete+insert`, so NYPD's revisions overwrite the old row). It skips a pull it has already merged, and it sets `full_refresh: false` so `dbt build --full-refresh` can't silently rebuild it from a single pull.
 - **Freshness that reflects how the data is published.** NYC publishes 311 with a 36–40 hour delay on weekends. `dbt source freshness` measures the age of the newest complaint (converted from New York local time), warns at 48 hours and fails at 96. The Dispatcher adds an explicit caveat once data is more than 24 hours old.
 - **Bayesian smoothing.** Noise share is smoothed toward a 20% prior, `(noise + 5) / (total + 25)`, so a zone with 10 complaints doesn't swing to 80% noise on 8 calls.
+- **An accuracy check for AI analysts.** `scripts/eval_agent.py` asks an LLM 20 business questions about the gold tables, runs the SQL it writes on a read-only connection, and grades the *results* against reference queries an analyst signed off on. Nine questions are traps with a plausible wrong answer (raw instead of smoothed noise share, crashes that include unzoned rows, a forecast hour read as "now"). `--compare` runs the agent with and without the business definitions in [`evals/definitions.md`](evals/definitions.md), so you can see how much the context layer is worth. See [below](#accuracy-check-for-an-ai-analyst).
 - **Grounded LLM output.** `validate_grounding()` rejects an answer that mentions none of the real zones, cites a `lively=`/`chill=` score that isn't in `gold.tonight_vibe`, or leaves out the stale-data caveat. A rejected answer falls back to the deterministic brief.
 - **Resilient hourly runs.** If an API call fails, that ingest keeps its cached bronze data and dbt rebuilds from it, so one outage doesn't break the run. A fresh database bootstraps the incremental model automatically.
 - **One source of truth for zones.** The zone boundaries are a single dbt macro (`assign_zone`), shared by the 311 and crash models.
@@ -81,11 +82,28 @@ Each decision is written up with its context in [`DECISIONS.md`](DECISIONS.md).
 | Suite | Command | What it checks |
 |---|---|---|
 | dbt data tests (28) and unit tests (9) | `dbt build` | Uniqueness, nulls and allowed values on every model. Unit tests use made-up input rows to check cleaning, zoning cutoffs, the incremental filter, and the **exact scoring formulas** |
-| pytest code tests (14) | `pytest` | Builds a fake DuckDB with known inputs and runs the real dbt gold models on it. Checks smoothing, the rain penalty, forecast-vs-observed weather, snapshot cooldown, and Dispatcher grounding. Needs no network and no real data |
+| pytest code tests (31) | `pytest` | Builds a fake DuckDB with known inputs and runs the real dbt gold models on it. Checks smoothing, the rain penalty, forecast-vs-observed weather, snapshot cooldown, Dispatcher grounding, and the accuracy check (every golden query scores 100%, a scripted naive agent falls for every trap, the grader's tolerance and ordering rules, read-only SQL). Needs no network and no real data |
 | pytest data checks (5) | `pytest -m data` | Quality checks on the real database after a run |
 | Live API checks (3) | `pytest -m live` | The three upstream APIs still return the expected fields |
 
 `run_pipeline.py` runs everything except the live API checks on every run. GitHub Actions compiles the dbt project and runs the code tests on every push and pull request. It runs the live API checks weekly.
+
+## Accuracy check for an AI analyst
+
+If you put an AI analyst on top of this data, how often is it right? `scripts/eval_agent.py` measures that.
+
+1. [`evals/golden_questions.yml`](evals/golden_questions.yml) holds 20 questions, each with a reference query.
+2. The agent gets the table schemas, optionally the business definitions in [`evals/definitions.md`](evals/definitions.md), and the question. It writes one SQL query.
+3. The grader runs both queries on the same read-only database and compares the results, not the SQL. Column names, extra columns and small rounding differences don't count against the agent. Row order counts only for rankings.
+4. It writes `evals/results/latest.md` with the score and, for each miss, the agent's SQL, the expected answer and what it got.
+
+```bash
+ANTHROPIC_API_KEY=... python scripts/eval_agent.py --compare   # or OPENAI_API_KEY=...
+python scripts/eval_agent.py --provider reference              # sanity check: the reference SQL scores 100%
+python scripts/eval_agent.py --min-accuracy 0.9                # exit 1 below 90%, for CI
+```
+
+The traps are where the definitions matter. Without them, a reasonable agent asked "how many crashes have there been in our zones?" counts `silver.crashes_zoned`, which also holds crashes outside the four zones. Asked "what's the temperature right now?", it reads the newest row of `silver.weather_hourly`, which is a forecast hour. The SQL runs fine and the answer looks right, which is why this needs a test and not a code review.
 
 ## Getting started
 
@@ -112,8 +130,9 @@ The database is a single local file, `nyc_pulse.duckdb`, created on the first ru
 ## Project layout
 
 ```
-scripts/            ingest_*.py (bronze), run_pipeline.py, dispatcher.py, snapshot + drift, render_lineage.py
+scripts/            ingest_*.py (bronze), run_pipeline.py, dispatcher.py, eval_agent.py, snapshot + drift, render_lineage.py
 dbt_project/        models/staging (silver), models/marts (gold), macros/assign_zone.sql, tests/
 tests/              pytest: fixture DB (conftest.py), code tests, data checks, live API checks
+evals/              golden questions and business definitions for the accuracy check
 DECISIONS.md        dated engineering decisions
 ```

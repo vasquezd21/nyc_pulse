@@ -18,6 +18,7 @@ Use the project venv (`.venv/`). Install dependencies with `pip install -r requi
 - `python -m pytest -m data`: data-quality checks on the real `nyc_pulse.duckdb`
 - `python -m pytest -m live`: live API schema smoke tests (network)
 - `python -m pytest tests/test_gold_logic.py::test_wet_weather_penalizes_both_scores`: run a single test
+- `python scripts/eval_agent.py --compare`: accuracy check for a text-to-SQL agent on 20 golden questions (`evals/golden_questions.yml`), with and without `evals/definitions.md`. Needs `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; `--provider reference` runs without one. If you change a gold table's columns or meaning, update the reference SQL and the definitions; `tests/test_agent_eval.py` fails if a reference query stops running on the fixture DB.
 - `python scripts/dispatcher.py "Where's fun tonight?"`: deterministic brief. With `OPENAI_API_KEY` set it calls an LLM instead (model from `NYC_PULSE_MODEL`, default `gpt-4o-mini`).
 
 Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative path.
