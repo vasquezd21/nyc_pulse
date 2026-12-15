@@ -8,7 +8,7 @@ NYC Pulse: a DuckDB medallion pipeline (bronze → silver → gold) that scores 
 
 ## Commands
 
-Use the project venv (`.venv/`). It has no requirements file or pyproject. Dependencies: `duckdb`, `pandas`, `requests`, `pytest`, and optionally `openai`, which is not installed by default.
+Use the project venv (`.venv/`). Install dependencies with `pip install -r requirements.txt` (exact pins). `openai` is needed only for the LLM Dispatcher path.
 
 - `python scripts/run_pipeline.py`: runs every ingest, build_gold, snapshot, drift check, then pytest, in order, and stops at the first failing step
 - Run one stage alone: `python scripts/ingest_311.py`, `ingest_crashes.py`, `ingest_weather.py`, `build_gold.py`, `log_vibe_snapshot.py`, `check_drift.py`
@@ -21,7 +21,7 @@ Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative pat
 
 ## Architecture
 
-**The "offline" tests run against the real `nyc_pulse.duckdb`** (gitignored). They are not fixtures: they assert data-quality properties on whatever the last pipeline run produced, such as unique zones, no NaN scores, `feed_age_hours <= 48`, and unique `collision_id`. A stale or missing DB makes them fail, so re-run the pipeline before you decide a code change broke them.
+**The "offline" tests run against the real `nyc_pulse.duckdb`** (gitignored). They are not fixtures: they assert data-quality properties on whatever the last pipeline run produced, such as unique zones, no NaN scores, and unique `collision_id`. Freshness has two tiers: `feed_age_hours` over 48 raises a pytest warning (normal weekend 311 lag), and only over 96 does the test fail. A stale or missing DB makes them fail, so re-run the pipeline before you decide a code change broke them.
 
 Data flow and table ownership. Each script writes its own layers:
 - `ingest_311.py` → `bronze.nyc_311_raw`, `silver.nyc_311_clean`, `silver.nyc_311_zoned`, **and `gold.zone_pulse`** (per-zone 311 counts and noise counts)
