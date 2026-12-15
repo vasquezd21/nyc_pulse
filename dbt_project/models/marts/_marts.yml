@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: zone_pulse
-    description: Per-zone 311 activity (counts, noise counts, newest report). Published as gold.zone_pulse; build_gold.py reads it.
+    description: Per-zone 311 activity (counts, noise counts, newest report). Published as gold.zone_pulse.
     columns:
       - name: zone
         data_tests:
@@ -10,6 +10,29 @@ models:
           - not_null
       - name: latest_report_at
         description: Newest complaint in the zone (naive New York local time). Drives feed_age_hours.
+        data_tests:
+          - not_null
+
+  - name: zone_weather_crashes
+    description: Per-zone crash and injury totals from the cumulative crash history, plus the weather match. Published as gold.zone_weather_crashes.
+    columns:
+      - name: zone
+        data_tests:
+          - unique
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Ditmars / Waterfront', '30th Ave / Broadway', 'Queensboro / LIC', 'Steinway / East Astoria']
+
+  - name: tonight_vibe
+    description: Lively and chill scores per zone, read by scripts/dispatcher.py and snapshotted by log_vibe_snapshot.py. Published as gold.tonight_vibe.
+    columns:
+      - name: zone
+        data_tests:
+          - unique
+          - not_null
+      - name: feed_age_hours
+        description: Hours since the zone's newest 311 report, at build time. The Dispatcher adds a caveat above 24h.
         data_tests:
           - not_null
 
@@ -27,3 +50,41 @@ unit_tests:
       rows:
         - {zone: "A", total_reports: 3, noise_reports: 2, latest_report_at: "2026-12-13 02:00:00", missing_coords: 1}
         - {zone: "B", total_reports: 1, noise_reports: 0, latest_report_at: "2026-12-13 00:30:00", missing_coords: 0}
+
+  - name: zone_weather_crashes_counts_and_excludes_unzoned
+    model: zone_weather_crashes
+    given:
+      - input: ref('stg_crashes_zoned')
+        rows:
+          - {zone: "A", hour_ts: "2026-12-10 18:00:00", persons_injured: 1}
+          - {zone: "A", hour_ts: "2026-11-01 08:00:00", persons_injured: 0}
+          - {zone: "Outside Box", hour_ts: "2026-12-10 18:00:00", persons_injured: 5}
+          - {zone: "Missing Coords", hour_ts: "2026-12-10 18:00:00", persons_injured: 5}
+      - input: ref('stg_weather_hourly')
+        rows:
+          - {hour_ts: "2026-12-10 18:00:00", temp_f: 41.0, is_wet: true}
+    expect:
+      rows:
+        - {zone: "A", total_crashes: 2, total_injured: 1, weather_matched_crashes: 1, wet_weather_crashes: 1, avg_temp_f_at_crash: 41.0}
+
+  - name: tonight_vibe_scores
+    model: tonight_vibe
+    description: >
+      Pins the scoring formulas. Busy zone A: 300 reports, 20% smoothed noise, 0.5 injuries/crash.
+      Quiet zone B: 10 reports, 8 noise (raw 80%, smoothed 0.37), no crashes. Dry weather.
+    given:
+      - input: ref('zone_pulse')
+        rows:
+          - {zone: "A", total_reports: 300, noise_reports: 60, latest_report_at: "2026-01-01 00:00:00"}
+          - {zone: "B", total_reports: 10, noise_reports: 8, latest_report_at: "2026-01-01 00:00:00"}
+      - input: ref('zone_weather_crashes')
+        rows:
+          - {zone: "A", total_crashes: 4, total_injured: 2}
+      - input: ref('stg_weather_hourly')
+        rows:
+          - {hour_ts: "2026-01-01 00:00:00", temp_f: 50.0, is_wet: false}
+          - {hour_ts: "2099-01-01 00:00:00", temp_f: 90.0, is_wet: true}
+    expect:
+      rows:
+        - {zone: "A", smoothed_noise_share: 0.2, crashes: 4, injury_per_crash: 0.5, now_temp_f: 50.0, now_wet: false, lively_score: 75.0, chill_score: 52.5}
+        - {zone: "B", smoothed_noise_share: 0.37, crashes: 0, injury_per_crash: null, now_temp_f: 50.0, now_wet: false, lively_score: 51.8, chill_score: 59.2}

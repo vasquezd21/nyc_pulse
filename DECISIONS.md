@@ -23,3 +23,7 @@
 ## 2026-12-14 — Crash History as a Protected dbt Incremental Model
 - **Context:** The NYPD pull is capped at the latest 250 collisions, so `silver.crashes_zoned` is the only copy of older crashes. A routine `dbt build --full-refresh` would rebuild it from a single pull and silently drop that history.
 - **Decision:** `stg_crashes_zoned` is incremental (`unique_key=collision_id`, `delete+insert`, so NYPD revisions overwrite), `on_schema_change='fail'`, and `full_refresh=false`. An `_ingested_at` filter skips a bronze pull that has already been merged, for example when the API failed and bronze is stale.
+
+## 2026-12-14 — Gold Marts in dbt; Snapshot History Stays in Python
+- **Context:** With every silver table in dbt, `build_gold.py` was the last Python transform.
+- **Decision:** `zone_weather_crashes` and `tonight_vibe` are now dbt marts with identical SQL, and the scoring formulas are pinned by the `tonight_vibe_scores` unit test. `gold.vibe_history` stays in Python (`log_vibe_snapshot.py`): it's an append-only log with a 15-minute cooldown, not change tracking, so a dbt snapshot (SCD2) is the wrong fit.

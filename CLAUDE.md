@@ -10,10 +10,10 @@ NYC Pulse: a DuckDB medallion pipeline (bronze → silver → gold) that scores 
 
 Use the project venv (`.venv/`). Install dependencies with `pip install -r requirements.txt` (exact pins). `openai` is needed only for the LLM Dispatcher path.
 
-- `python scripts/run_pipeline.py`: runs every ingest, `dbt build`, build_gold, snapshot, drift check, then pytest, in order, and stops at the first failing step
-- Run one stage alone: `python scripts/ingest_311.py`, `ingest_crashes.py`, `ingest_weather.py`, `build_gold.py`, `log_vibe_snapshot.py`, `check_drift.py`
+- `python scripts/run_pipeline.py`: runs every ingest, `dbt build` (all silver and gold), snapshot, drift check, `dbt source freshness`, then pytest, in order, and stops at the first failing step
+- Run one stage alone: `python scripts/ingest_311.py`, `ingest_crashes.py`, `ingest_weather.py`, `log_vibe_snapshot.py`, `check_drift.py`
 - `.venv/bin/dbt build --project-dir dbt_project --profiles-dir dbt_project`: build the dbt models and run their data and unit tests. Run it from the repo root. Add `--select stg_weather_hourly` for one model, or use `dbt test --select <model>` for tests only.
-- `python -m pytest`: code tests on a synthetic fixture DB. They need no network and no real DB (`pytest.ini` adds `-m "not live and not data"`).
+- `python -m pytest`: code tests on a synthetic fixture DB. They need no network and no real DB, but they do run dbt, so they take ~10s (`pytest.ini` adds `-m "not live and not data"`).
 - `python -m pytest -m data`: data-quality checks on the real `nyc_pulse.duckdb`
 - `python -m pytest -m live`: live API schema smoke tests (network)
 - `python -m pytest tests/test_gold_logic.py::test_wet_weather_penalizes_both_scores`: run a single test
@@ -26,19 +26,19 @@ Run all scripts from the repo root. They open `nyc_pulse.duckdb` by relative pat
 ## Architecture
 
 **There are two kinds of tests.**
-- **Code tests** (`test_gold_logic.py`, `test_dispatcher_eval.py`): `tests/conftest.py` builds a temporary DuckDB. It writes known `gold.zone_pulse`, `silver.crashes_zoned` and `silver.weather_hourly` rows, then runs the real `build_gold.main(db_path)` on them. Use the `make_db(wet=..., feed_age_hours=...)` factory to build variants. The Dispatcher tests unset `OPENAI_API_KEY`, so they never call the LLM. If you change scoring constants or formulas, update the expectations in `test_gold_logic.py`.
+- **Code tests** (`test_gold_logic.py`, `test_dispatcher_eval.py`): `tests/conftest.py` builds a temporary DuckDB. It writes known `gold.zone_pulse`, `silver.crashes_zoned` and `silver.weather_hourly` rows, then runs the real dbt gold models (`zone_weather_crashes`, `tonight_vibe`) on that file through `NYC_PULSE_DB`, with dbt artifacts in a temp dir. Each `make_db(wet=..., feed_age_hours=...)` variant is built once per session and copied for each test. The Dispatcher tests unset `OPENAI_API_KEY`, so they never call the LLM. If you change scoring constants or formulas, update the dbt unit test `tonight_vibe_scores` in `models/marts/_marts.yml` and the expectations in `test_gold_logic.py`.
 - **Data tests** (`test_gold_vibe.py`, marker `data`): they assert data-quality properties on whatever the last run left in the real `nyc_pulse.duckdb`, such as unique zones, no NaN scores and unique `collision_id`. Freshness has two tiers: `feed_age_hours` over 48 raises a pytest warning (normal weekend 311 lag), and only over 96 does the test fail. The same 48/96 thresholds are enforced on `bronze.nyc_311_raw` by `dbt source freshness`, which `run_pipeline.py` runs as its own step. `run_pipeline.py` runs both kinds (`-m "not live"`).
 
-Data flow and table ownership. Each script writes its own layers:
+Data flow and table ownership. Python writes only bronze; dbt (`dbt_project/`) builds every silver and gold table except the snapshot history:
 - `ingest_311.py` → `bronze.nyc_311_raw` only. dbt models build the rest: `stg_311_complaints` → `silver.nyc_311_clean`, `stg_311_zoned` → `silver.nyc_311_zoned`, and the mart `zone_pulse` → `gold.zone_pulse` (per-zone counts, noise counts, newest report).
 - `ingest_crashes.py` → `bronze.crashes_raw` only, holding just the latest 250 collisions. `stg_crashes` → `silver.crashes_clean`. The **incremental** model `stg_crashes_zoned` → `silver.crashes_zoned` is **cumulative**: each run upserts the latest pull on `collision_id` (`delete+insert`) and skips a pull it has already merged. That table is the only copy of older crashes. The model sets `full_refresh=false`, so `--full-refresh` leaves it alone. Never drop or `CREATE OR REPLACE` it: that permanently loses history.
 - `ingest_weather.py` → `bronze.weather_raw` only. dbt model `stg_weather_hourly` builds `silver.weather_hourly` from it.
-- `build_gold.py` → `gold.zone_weather_crashes` (per-zone crash/injury totals from `silver.crashes_zoned`, joined to weather by `hour_ts`; weather history covers only ~7 days, so most crashes don't match a weather row), then `gold.tonight_vibe` from `gold.zone_pulse` + `gold.zone_weather_crashes` + the latest `silver.weather_hourly` row. The `lively_score`/`chill_score` formulas and the Bayesian noise smoothing `(noise+5)/(total+25)` are inline SQL here.
-- `log_vibe_snapshot.py` → appends `gold.tonight_vibe` to `gold.vibe_history`, with a 15-minute cooldown
+- dbt marts `zone_weather_crashes` → `gold.zone_weather_crashes` (per-zone crash and injury totals from the crash history, joined to weather by `hour_ts`; weather covers only ~7 days, so most crashes don't match), and `tonight_vibe` → `gold.tonight_vibe` (zone_pulse + zone_weather_crashes + the latest *past* weather hour). The `lively_score`/`chill_score` formulas and the Bayesian noise smoothing `(noise+5)/(total+25)` are in `models/marts/tonight_vibe.sql`.
+- `log_vibe_snapshot.py` (Python) → appends `gold.tonight_vibe` to `gold.vibe_history`, with a 15-minute cooldown
 - `check_drift.py` → compares the two most recent `vibe_history` captures (read-only)
 
-**dbt (in progress):** the goal is for Python to write only bronze and dbt to own silver and gold. Weather, 311 (through `gold.zone_pulse`) and crashes are migrated. Only `gold.zone_weather_crashes` and `gold.tonight_vibe` (`build_gold.py`) are still built in Python.
-- Each model is published under the existing table name, so downstream Python is unchanged. `generate_schema_name` makes `+schema: silver` mean `silver`, not `main_silver`, and `alias` maps `stg_weather_hourly` → `weather_hourly`.
+**dbt notes:**
+- Each model publishes under the table name the pre-dbt Python used, so the Dispatcher and the snapshot scripts read the same tables as before. `generate_schema_name` makes `+schema: silver` mean `silver`, not `main_silver`, and `alias` maps `stg_weather_hourly` → `weather_hourly`.
 - Tests live in `models/*/_*.yml`: data tests plus dbt unit tests with inline input rows. Singular tests are in `dbt_project/tests/`. In dbt v1 here, `--select test_type:unit` matches nothing; use `dbt test --select <model>`.
 - `staging/` models materialize in schema `silver`, and `marts/` in `gold`.
 - To try risky dbt changes, especially to the incremental crash model, point dbt at a copy of the DB: `cp nyc_pulse.duckdb /tmp/x.duckdb && NYC_PULSE_DB=/tmp/x.duckdb .venv/bin/dbt build ...`.

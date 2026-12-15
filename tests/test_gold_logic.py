@@ -1,4 +1,4 @@
-"""Code tests for build_gold.py and log_vibe_snapshot.py against the synthetic fixture DB."""
+"""Code tests for the dbt gold marts and log_vibe_snapshot.py against the synthetic fixture DB."""
 import math
 
 import duckdb

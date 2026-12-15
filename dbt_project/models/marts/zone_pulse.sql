@@ -1,4 +1,4 @@
--- Per-zone 311 activity for the current pull; build_gold.py reads this.
+-- Per-zone 311 activity for the current pull; feeds tonight_vibe.
 select
     zone,
     count(*) as total_reports,

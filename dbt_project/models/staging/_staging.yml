@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: stg_weather_hourly
-    description: Typed hourly Astoria weather. Published as silver.weather_hourly, which build_gold.py reads.
+    description: Typed hourly Astoria weather. Published as silver.weather_hourly.
     config:
       alias: weather_hourly
     columns:
@@ -57,8 +57,8 @@ models:
 
   - name: stg_crashes_zoned
     description: >
-      Cumulative, zoned crash history upserted on collision_id. Published as silver.crashes_zoned;
-      build_gold.py reads it. Incremental with full_refresh disabled (see the model header).
+      Cumulative, zoned crash history upserted on collision_id. Published as silver.crashes_zoned.
+      Incremental with full_refresh disabled (see the model header).
     columns:
       - name: collision_id
         data_tests:
