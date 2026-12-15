@@ -33,5 +33,6 @@ from {{ ref('stg_crashes') }}
 {% if is_incremental() %}
 -- Skip a bronze pull we've already merged (e.g. the API failed and bronze still holds the
 -- previous pull). _ingested_at is a UTC ISO-8601 string, so string order is time order.
-where _ingested_at > (select max(_ingested_at) from {{ this }})
+-- coalesce: if the table is ever empty, max() is NULL and `> NULL` would silently merge nothing.
+where _ingested_at > (select coalesce(max(_ingested_at), '') from {{ this }})
 {% endif %}
