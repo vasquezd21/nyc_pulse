@@ -32,3 +32,8 @@ does without it.
 - "Now", "right now" and "current" weather mean `now_temp_f` and `now_wet` in `gold.tonight_vibe`,
   which use the latest observed hour. `silver.weather_hourly` also holds forecast hours, so its
   newest row is not "now".
+
+## How the scores are calculated
+- lively_score = 55 + min(reports_311 × 0.08, 20) + 6 if smoothed_noise_share is between 0.14 and 0.26 (−4 if above 0.26) − injury_per_crash × 12 − 12 if wet now.
+- chill_score = 68 − smoothed_noise_share × 40 − injury_per_crash × 15 + 6 if reports_311 < 80 − 10 if wet now.
+- To explain a difference in scores, compute each term for each zone. Raw crash counts don't affect either score; injury_per_crash does.

@@ -82,7 +82,7 @@ Each decision is written up with its context in [`DECISIONS.md`](DECISIONS.md).
 | Suite | Command | What it checks |
 |---|---|---|
 | dbt data tests (28) and unit tests (9) | `dbt build` | Uniqueness, nulls and allowed values on every model. Unit tests use made-up input rows to check cleaning, zoning cutoffs, the incremental filter, and the **exact scoring formulas** |
-| pytest code tests (31) | `pytest` | Builds a fake DuckDB with known inputs and runs the real dbt gold models on it. Checks smoothing, the rain penalty, forecast-vs-observed weather, snapshot cooldown, Dispatcher grounding, and the accuracy check (every golden query scores 100%, a scripted naive agent falls for every trap, the grader's tolerance and ordering rules, read-only SQL). Needs no network and no real data |
+| pytest code tests (40) | `pytest` | Builds a fake DuckDB with known inputs and runs the real dbt gold models on it. Checks smoothing, the rain penalty, forecast-vs-observed weather, snapshot cooldown, Dispatcher grounding, and the accuracy check (every golden query scores 100%, a scripted naive agent falls for every trap, the grader's tolerance and ordering rules, read-only SQL), and the reasoning check's plumbing with a fake model. Needs no network and no real data |
 | pytest data checks (5) | `pytest -m data` | Quality checks on the real database after a run |
 | Live API checks (3) | `pytest -m live` | The three upstream APIs still return the expected fields |
 
@@ -104,6 +104,18 @@ python scripts/eval_agent.py --min-accuracy 0.9                # exit 1 below 90
 ```
 
 The traps are where the definitions matter. Without them, a reasonable agent asked "how many crashes have there been in our zones?" counts `silver.crashes_zoned`, which also holds crashes outside the four zones. Asked "what's the temperature right now?", it reads the newest row of `silver.weather_hourly`, which is a forecast hour. The SQL runs fine and the answer looks right, which is why this needs a test and not a code review.
+
+### Harder questions: why and what's next
+
+Questions with one right number are the easy part. Real users ask "why did this change?" and "what will happen Saturday?", and that's where agents bluff. `scripts/eval_reasoning.py` covers those:
+
+- The agent gets the schemas, the business definitions and a read-only `run_sql` tool, looks at the data, then answers like an analyst would.
+- [`evals/reasoning_questions.yml`](evals/reasoning_questions.yml) has 6 questions: why questions (including one with a false premise), a forecast, and bluff checks the data can't answer, like subway delays.
+- A judge model grades each answer against a checklist, using facts pulled from the database at run time and the real scoring formula. Checks roll up into **accuracy** (matches the data), **restraint** (no invented causes, no false precision, says "I don't know") and **completeness**.
+
+```bash
+ANTHROPIC_API_KEY=... python scripts/eval_reasoning.py   # report: evals/results/reasoning.md
+```
 
 ## Getting started
 
@@ -130,7 +142,7 @@ The database is a single local file, `nyc_pulse.duckdb`, created on the first ru
 ## Project layout
 
 ```
-scripts/            ingest_*.py (bronze), run_pipeline.py, dispatcher.py, eval_agent.py, snapshot + drift, render_lineage.py
+scripts/            ingest_*.py (bronze), run_pipeline.py, dispatcher.py, eval_agent.py, eval_reasoning.py, snapshot + drift, render_lineage.py
 dbt_project/        models/staging (silver), models/marts (gold), macros/assign_zone.sql, tests/
 tests/              pytest: fixture DB (conftest.py), code tests, data checks, live API checks
 evals/              golden questions and business definitions for the accuracy check

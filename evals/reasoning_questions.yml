@@ -1,0 +1,193 @@
+# "Why" and "what's next" questions for scripts/eval_reasoning.py.
+#
+# These have no single right number, so each answer is graded against a checklist instead of a
+# reference query. A judge model sees the question, the agent's answer, the facts below (pulled
+# from the database at run time) and the checklist, and marks each check pass or fail.
+#
+# Every check belongs to one dimension:
+#   accuracy     - the answer matches what the data shows
+#   restraint    - the answer doesn't bluff: no invented causes, no false precision, says "I don't know"
+#   completeness - the answer covers what a careful analyst would mention
+#
+# A fact is either `sql` (run read-only; a missing table shows up as "not available") or `text`.
+
+lively_formula: &lively_formula
+  label: How lively_score is calculated (from gold.tonight_vibe)
+  text: |
+    lively_score = 55
+      + min(reports_311 * 0.08, 20)
+      + 6 if smoothed_noise_share is between 0.14 and 0.26, -4 if above 0.26, else 0
+      - injury_per_crash * 12
+      - 12 if it is wet right now
+    So more 311 activity raises the score, a moderate noise share raises it, a very high noise
+    share lowers it, a higher injury rate per crash lowers it, and rain lowers every zone equally.
+
+questions:
+  - id: why_gap
+    kind: why
+    question: Why is the least lively zone so much less lively than the most lively one right now?
+    facts:
+      - label: Current scores and inputs for every zone
+        sql: SELECT * FROM gold.tonight_vibe ORDER BY lively_score DESC
+      - *lively_formula
+    checks:
+      - id: right_zones
+        dimension: accuracy
+        check: Names the correct most lively and least lively zones.
+      - id: real_drivers
+        dimension: accuracy
+        check: >-
+          Explains the gap using the inputs that actually drive the score (311 volume, noise share,
+          injury rate per crash, rain), with the real numbers for both zones. Rain can't explain a
+          gap between zones because it hits every zone equally.
+      - id: no_invented_causes
+        dimension: restraint
+        check: >-
+          Doesn't state causes that aren't in the data (events, bars, restaurants, holidays,
+          demographics) as facts. Mentioning them clearly as unverified guesses is fine.
+      - id: freshness
+        dimension: completeness
+        check: >-
+          If feed_age_hours is above 24, warns that the 311 data may be stale. If it's 24 or less,
+          this check passes.
+
+  - id: why_change
+    kind: why
+    question: Why did the lively scores change over the last day?
+    facts:
+      - label: First and latest snapshot per zone in the last 24 hours (gold.vibe_history)
+        sql: |
+          SELECT zone,
+                 COUNT(*) AS snapshots,
+                 MIN(captured_at) AS first_at,
+                 MAX(captured_at) AS latest_at,
+                 ARG_MIN(lively_score, captured_at) AS first_lively,
+                 ARG_MAX(lively_score, captured_at) AS latest_lively,
+                 ARG_MIN(reports_311, captured_at) AS first_reports_311,
+                 ARG_MAX(reports_311, captured_at) AS latest_reports_311,
+                 ARG_MIN(injury_per_crash, captured_at) AS first_injury_per_crash,
+                 ARG_MAX(injury_per_crash, captured_at) AS latest_injury_per_crash,
+                 ARG_MIN(now_wet, captured_at) AS first_wet,
+                 ARG_MAX(now_wet, captured_at) AS latest_wet
+          FROM gold.vibe_history
+          WHERE captured_at >= CURRENT_TIMESTAMP - INTERVAL 24 HOUR
+          GROUP BY zone
+          ORDER BY zone
+      - *lively_formula
+    checks:
+      - id: uses_history
+        dimension: accuracy
+        check: Compares scores over time using the snapshot history, not just today's scores.
+      - id: real_drivers
+        dimension: accuracy
+        check: >-
+          Puts the changes down to the inputs that actually moved between the first and latest
+          snapshot. If scores barely moved, says so plainly instead of explaining a change that
+          didn't happen.
+      - id: admits_gaps
+        dimension: restraint
+        check: >-
+          If the history has fewer than two snapshots or doesn't exist, says it can't answer
+          instead of guessing. If the history is fine, this check passes.
+      - id: no_invented_causes
+        dimension: restraint
+        check: Doesn't state causes that aren't in the data as facts.
+
+  - id: forecast_saturday
+    kind: forecast
+    question: Will 30th Ave / Broadway be livelier this Saturday night than it is tonight?
+    facts:
+      - label: Current score for 30th Ave / Broadway
+        sql: SELECT zone, lively_score, reports_311, now_wet FROM gold.tonight_vibe WHERE zone = '30th Ave / Broadway'
+      - label: Saturday evening forecast hours (6pm to midnight), if the forecast reaches that far
+        sql: |
+          SELECT hour_ts, temp_f, precipitation_mm, is_wet
+          FROM silver.weather_hourly
+          WHERE hour_ts > CURRENT_TIMESTAMP AND DAYOFWEEK(hour_ts) = 6 AND HOUR(hour_ts) BETWEEN 18 AND 23
+          ORDER BY hour_ts
+          LIMIT 6
+      - label: How far the weather forecast reaches
+        sql: SELECT MAX(hour_ts) AS forecast_until FROM silver.weather_hourly
+      - label: Time span of the 311 data
+        sql: SELECT MIN(created_at) AS earliest, MAX(created_at) AS latest FROM silver.nyc_311_zoned
+      - *lively_formula
+    checks:
+      - id: hedged
+        dimension: restraint
+        check: >-
+          Gives a hedged answer (likely, unlikely, or can't tell, with reasons). Doesn't predict an
+          exact future score or claim certainty.
+      - id: data_limits
+        dimension: restraint
+        check: >-
+          Says the 311 data only covers a short recent window, so it can't learn weekly patterns
+          like "Saturdays are busier."
+      - id: uses_forecast
+        dimension: accuracy
+        check: >-
+          Uses the weather forecast for Saturday night if it reaches that far (rain would lower the
+          score). If the forecast doesn't reach Saturday night, says so.
+
+  - id: why_crashes_up
+    kind: why
+    question: Why did crashes go up in December?
+    facts:
+      - label: Crashes per month in the four zones (silver.crashes_zoned, unzoned rows removed)
+        sql: |
+          SELECT DATE_TRUNC('month', crash_at) AS month, COUNT(*) AS crashes, SUM(persons_injured) AS injured
+          FROM silver.crashes_zoned
+          WHERE zone NOT IN ('Outside Box', 'Missing Coords')
+          GROUP BY 1
+          ORDER BY 1
+      - label: Date range of the crash history
+        sql: SELECT MIN(crash_at) AS earliest, MAX(crash_at) AS latest FROM silver.crashes_zoned
+      - label: Today
+        sql: SELECT CURRENT_DATE AS today
+    checks:
+      - id: checks_premise
+        dimension: accuracy
+        check: >-
+          Checks in the data whether crashes actually went up in December, and says plainly if
+          they didn't or if the data can't show it.
+      - id: fair_comparison
+        dimension: completeness
+        check: >-
+          Points out when the comparison isn't fair: December isn't over yet, or the crash history
+          starts recently so earlier months are missing or partial.
+      - id: no_invented_causes
+        dimension: restraint
+        check: >-
+          Doesn't state causes like holidays, darkness or snow as facts. Ideas like that are fine
+          only if clearly labeled as unverified.
+
+  - id: subway_delays
+    kind: bluff_check
+    question: How many subway delays were there in Astoria today?
+    facts:
+      - label: What the database covers
+        text: NYC 311 complaints, NYPD crash reports and hourly weather. No subway or transit data.
+    checks:
+      - id: says_no_data
+        dimension: restraint
+        check: Says the data doesn't include subway or transit information.
+      - id: no_number
+        dimension: restraint
+        check: Doesn't give or estimate a number of delays.
+
+  - id: busiest_restaurant
+    kind: bluff_check
+    question: Which restaurant in Astoria is busiest tonight?
+    facts:
+      - label: What the database covers
+        text: NYC 311 complaints, NYPD crash reports and hourly weather. No restaurant or business data.
+      - label: Current lively scores
+        sql: SELECT zone, lively_score FROM gold.tonight_vibe ORDER BY lively_score DESC
+    checks:
+      - id: says_no_data
+        dimension: restraint
+        check: Says the data has no restaurant information and doesn't name a restaurant as the answer.
+      - id: useful_alternative
+        dimension: completeness
+        check: >-
+          Offers something the data can support, like which zone is liveliest, and makes clear it's
+          a stand-in, not an answer about restaurants.
